@@ -1,0 +1,625 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  CalendarClock,
+  Eye,
+  MessageCircle,
+  PlusCircle,
+  RefreshCw,
+  Search,
+  UserPlus,
+} from "lucide-react";
+import { AuditLogModal } from "@/components/admin/AuditLogModal";
+import { OrderSummaryModal } from "@/components/admin/OrderSummaryModal";
+import { useRole } from "@/components/RoleProvider";
+import { StatusBadge, SupervisorFlagBadge } from "@/components/StatusBadge";
+import { formatMytDateTime, getMytCompactDate } from "@/lib/datetime";
+import {
+  ORDER_STATUSES,
+  SERVICE_TYPES,
+  type Order,
+  type OrderStatus,
+} from "@/lib/types";
+import { buildAdminDispatchWhatsAppUrl } from "@/lib/whatsapp";
+
+export default function AdminPortalPage() {
+  const { role, setRole, technicians, getActorHeaders } = useRole();
+
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<"All" | OrderStatus>("All");
+  const [search, setSearch] = useState("");
+
+  // Form state
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [address, setAddress] = useState("");
+  const [serviceType, setServiceType] = useState<string>(SERVICE_TYPES[0]);
+  const [problemDescription, setProblemDescription] = useState("");
+  const [quotedPrice, setQuotedPrice] = useState("180");
+  const [assignedTechId, setAssignedTechId] = useState("");
+  const [adminNotes, setAdminNotes] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // Modals
+  const [createdSummary, setCreatedSummary] = useState<{
+    order: Order;
+    whatsappUrl: string | null;
+  } | null>(null);
+  const [inspectOrderId, setInspectOrderId] = useState<string | null>(null);
+  const [assigningOrderId, setAssigningOrderId] = useState<string | null>(null);
+
+  const loadOrders = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/orders", { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to load orders");
+      setOrders(data.orders ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load orders");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadOrders();
+  }, [loadOrders]);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = { All: orders.length };
+    for (const s of ORDER_STATUSES) counts[s] = 0;
+    for (const o of orders) counts[o.status] = (counts[o.status] ?? 0) + 1;
+    return counts;
+  }, [orders]);
+
+  const filteredOrders = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return orders.filter((o) => {
+      if (statusFilter !== "All" && o.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        o.order_no.toLowerCase().includes(q) ||
+        o.customer_name.toLowerCase().includes(q) ||
+        o.customer_phone.toLowerCase().includes(q) ||
+        o.address.toLowerCase().includes(q) ||
+        o.service_type.toLowerCase().includes(q) ||
+        (o.technician?.name.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [orders, statusFilter, search]);
+
+  async function handleCreateOrder(e: React.FormEvent) {
+    e.preventDefault();
+    setFormError(null);
+    setSubmitting(true);
+
+    try {
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...getActorHeaders(),
+        },
+        body: JSON.stringify({
+          customer_name: customerName,
+          customer_phone: customerPhone,
+          address,
+          service_type: serviceType,
+          problem_description: problemDescription,
+          quoted_price: Number(quotedPrice),
+          assigned_technician_id: assignedTechId || null,
+          admin_notes: adminNotes || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Could not create service order");
+      }
+
+      setCreatedSummary({
+        order: data.order,
+        whatsappUrl: data.whatsapp_dispatch_url ?? null,
+      });
+
+      // Reset form
+      setCustomerName("");
+      setCustomerPhone("");
+      setAddress("");
+      setProblemDescription("");
+      setQuotedPrice("180");
+      setAssignedTechId("");
+      setAdminNotes("");
+
+      await loadOrders();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Failed to create order");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleAssignTechnician(orderId: string, technicianId: string) {
+    if (!technicianId) return;
+    setAssigningOrderId(orderId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/orders/${orderId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...getActorHeaders(),
+        },
+        body: JSON.stringify({
+          action: "assign",
+          technician_id: technicianId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Assignment failed");
+      await loadOrders();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Assignment failed");
+    } finally {
+      setAssigningOrderId(null);
+    }
+  }
+
+  async function handleReschedule(order: Order) {
+    const reason = window.prompt(
+      `Reschedule / postpone reason for ${order.order_no}:`,
+      "Customer requested next available slot"
+    );
+    if (!reason || reason.trim().length < 3) return;
+
+    setError(null);
+    try {
+      const res = await fetch(`/api/orders/${order.id}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...getActorHeaders(),
+        },
+        body: JSON.stringify({
+          action: "reschedule",
+          reason: reason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Reschedule failed");
+      await loadOrders();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Reschedule failed");
+    }
+  }
+
+  const orderNoPreview = `ORD-${getMytCompactDate()}-XXXX`;
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Admin Portal · Order Dispatch
+          </h1>
+          <p className="text-sm text-slate-600">
+            Create service orders, assign field technicians, and dispatch via
+            WhatsApp.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={loadOrders}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
+      </div>
+
+      {role !== "Admin" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              You are currently acting as <strong>{role}</strong>. Creating or
+              assigning orders is enforced server-side for <strong>Admin</strong>{" "}
+              only.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRole("Admin")}
+            className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+          >
+            Switch to Admin
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+        {/* Left: Create Service Order Form */}
+        <section className="lg:col-span-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100">
+            <div className="flex items-center gap-2">
+              <PlusCircle className="h-5 w-5 text-sky-600" />
+              <h2 className="text-base font-semibold text-slate-900">
+                New Service Order
+              </h2>
+            </div>
+            <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600">
+              {orderNoPreview}
+            </span>
+          </div>
+
+          <form onSubmit={handleCreateOrder} className="mt-4 space-y-3.5 text-sm">
+            {formError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {formError}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Customer Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="e.g. Ahmad Faizal"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Phone *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="012-3456789"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Quoted Price (RM) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="0"
+                  step="0.01"
+                  value={quotedPrice}
+                  onChange={(e) => setQuotedPrice(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Service Address *
+              </label>
+              <textarea
+                required
+                rows={2}
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="No. 12, Jalan Sejuk, Shah Alam"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Service Type *
+                </label>
+                <select
+                  value={serviceType}
+                  onChange={(e) => setServiceType(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm focus:border-sky-500 focus:outline-none"
+                >
+                  {SERVICE_TYPES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Assign Technician
+                </label>
+                <select
+                  value={assignedTechId}
+                  onChange={(e) => setAssignedTechId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="">Unassigned (New)</option>
+                  {technicians.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.branch})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Problem Description *
+              </label>
+              <textarea
+                required
+                rows={2}
+                value={problemDescription}
+                onChange={(e) => setProblemDescription(e.target.value)}
+                placeholder="Describe unit HP, symptoms, error codes..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Admin Notes (Optional)
+              </label>
+              <input
+                type="text"
+                value={adminNotes}
+                onChange={(e) => setAdminNotes(e.target.value)}
+                placeholder="Guardhouse access, ladder needed, preferred slot..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-700 disabled:opacity-60"
+            >
+              {submitting ? "Creating Order..." : "Create & Save Order"}
+            </button>
+          </form>
+        </section>
+
+        {/* Right: Orders Table */}
+        <section className="lg:col-span-8 rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+          <div className="border-b border-slate-100 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-semibold text-slate-900">
+                Service Orders ({filteredOrders.length})
+              </h2>
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search order, customer, tech..."
+                  className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Status Filter Pills */}
+            <div className="flex flex-wrap gap-1.5">
+              {(["All", ...ORDER_STATUSES] as const).map((st) => {
+                const active = statusFilter === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(st)}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {st} ({statusCounts[st] ?? 0})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {error && (
+            <div className="mx-4 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              {error}
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Order</th>
+                  <th className="px-4 py-3 font-semibold">Customer &amp; Service</th>
+                  <th className="px-4 py-3 font-semibold">Amount</th>
+                  <th className="px-4 py-3 font-semibold">Technician</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {loading ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
+                      Loading service orders...
+                    </td>
+                  </tr>
+                ) : filteredOrders.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
+                      No orders match the current filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredOrders.map((order) => {
+                    const waDispatchUrl = order.technician
+                      ? buildAdminDispatchWhatsAppUrl({
+                          technicianPhone: order.technician.phone,
+                          technicianName: order.technician.name,
+                          orderNo: order.order_no,
+                          customerName: order.customer_name,
+                          customerPhone: order.customer_phone,
+                          address: order.address,
+                          serviceType: order.service_type,
+                          quotedPrice: order.quoted_price,
+                          adminNotes: order.admin_notes,
+                        })
+                      : null;
+
+                    return (
+                      <tr key={order.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 align-top">
+                          <div className="font-mono font-semibold text-slate-900">
+                            {order.order_no}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            {formatMytDateTime(order.created_at)}
+                          </div>
+                          {order.is_postponed && (
+                            <span className="mt-1 inline-flex items-center rounded bg-orange-50 px-1.5 py-0.5 text-[10px] font-medium text-orange-700 border border-orange-200">
+                              Rescheduled ×{order.reschedule_count}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3 align-top max-w-[240px]">
+                          <div className="font-medium text-slate-900">
+                            {order.customer_name}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {order.service_type} · {order.customer_phone}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-slate-500" title={order.address}>
+                            {order.address}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3 align-top whitespace-nowrap">
+                          <div className="font-medium text-slate-900">
+                            RM {order.quoted_price.toFixed(2)}
+                          </div>
+                          {order.completion && (
+                            <div className="text-[11px] font-semibold text-sky-700">
+                              Final: RM {order.completion.final_amount.toFixed(2)}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3 align-top">
+                          {order.status === "New" || order.status === "Assigned" ? (
+                            <div className="flex items-center gap-1">
+                              <UserPlus className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                              <select
+                                aria-label={`Assign technician for ${order.order_no}`}
+                                disabled={assigningOrderId === order.id}
+                                value={order.assigned_technician_id ?? ""}
+                                onChange={(e) =>
+                                  handleAssignTechnician(order.id, e.target.value)
+                                }
+                                className="rounded border border-slate-200 bg-white px-1.5 py-1 text-xs text-slate-800 focus:border-sky-500 focus:outline-none"
+                              >
+                                <option value="">Unassigned</option>
+                                {technicians.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ) : (
+                            <span className="font-medium text-slate-800">
+                              {order.technician?.name ?? "—"}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3 align-top">
+                          <div className="flex flex-col items-start gap-1">
+                            <StatusBadge status={order.status} />
+                            {order.supervisor_flags?.map((flag) => (
+                              <SupervisorFlagBadge key={flag.code} flag={flag} />
+                            ))}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3 align-top text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {waDispatchUrl && (
+                              <a
+                                href={waDispatchUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Send WhatsApp dispatch to technician"
+                                className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                                WA
+                              </a>
+                            )}
+                            {!["Job Done", "Reviewed", "Closed"].includes(
+                              order.status
+                            ) && (
+                              <button
+                                type="button"
+                                onClick={() => handleReschedule(order)}
+                                title="Mark postponed / reschedule"
+                                className="rounded-md border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
+                              >
+                                <CalendarClock className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setInspectOrderId(order.id)}
+                              title="View details & audit trail"
+                              className="rounded-md border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      {createdSummary && (
+        <OrderSummaryModal
+          order={createdSummary.order}
+          whatsappDispatchUrl={createdSummary.whatsappUrl}
+          onClose={() => setCreatedSummary(null)}
+        />
+      )}
+
+      {inspectOrderId && (
+        <AuditLogModal
+          orderId={inspectOrderId}
+          onClose={() => setInspectOrderId(null)}
+        />
+      )}
+    </div>
+  );
+}
