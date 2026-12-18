@@ -54,14 +54,18 @@ New → Assigned → In Progress → Job Done → Reviewed → Closed
 
 ## AI Integration Details
 
-### Controlled Retrieval via Function Calling (`src/lib/ai/`)
-Instead of giving the LLM raw SQL access or dumping entire database tables into the prompt, `POST /api/ai/query` exposes **5 parameterized, read-only tools** to Gemini:
+### Clean Two-Layer Separation: Natural Language vs. Deterministic Retrieval
+To guarantee accuracy and prevent hallucinated numbers or raw SQL injection, the AI query stack is split into two decoupled layers:
 
-1. `get_technician_completed_jobs(technician_name, time_range)` — Completed jobs for a specific technician in `today`, `this_week`, `last_week`, or `all_time`.
-2. `get_technician_leaderboard(time_range)` — Ranked technician performance (jobs completed, revenue RM, active open jobs, postponed count, and team average for overload detection).
-3. `get_daily_summary(date_myt?)` — Daily completed job count, revenue, and order breakdown (defaults to today in UTC+8).
-4. `get_flagged_orders(flag_type?)` — Completed orders flagged by the AI Workflow Supervisor (`HIGH_EXTRA_CHARGES` or `MISSING_PHOTOS`).
-5. `get_orders_by_status(status, postponed_only?)` — Operational queue filtered by status and/or postponement (capped at 20 rows).
+1. **Deterministic Query Layer (`src/lib/ops-queries.ts` — zero LLM dependency)**:
+   Pure TypeScript + Supabase functions that handle all filtering, MYT date windows, aggregations, and row caps (20 rows max):
+   - `getTechnicianCompletedJobs(technician_name, time_range)` — Completed jobs for a specific technician in `today`, `this_week`, `last_week`, or `all_time`.
+   - `getTechnicianLeaderboard(time_range)` — Ranked technician performance (jobs completed, revenue RM, active open jobs, postponed count, and team average for overload detection).
+   - `getDailySummary(date_myt?)` — Daily completed job count, revenue, and order breakdown (defaults to today in UTC+8).
+   - `getFlaggedOrders(flag_type?)` — Completed orders flagged by the AI Workflow Supervisor (`HIGH_EXTRA_CHARGES` or `MISSING_PHOTOS`).
+   - `getOrdersByStatus(status, postponed_only?)` — Operational queue filtered by status and/or postponement.
+2. **Natural-Language Layer (`src/lib/ai/tool-schemas.ts` + `src/lib/ai/query-engine.ts`)**:
+   `@google/genai` function calling is used strictly for natural-language intent understanding, parameter extraction, multi-tool routing, out-of-scope refusal, and clear managerial response synthesis. The UI displays the exact deterministic function call and extracted arguments (`tool_traces`) alongside every answer.
 
 ### Supported AI Queries
 - *"What jobs did technician Ali complete last week?"*

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { executeAiTool, type AiDataProvider } from "@/lib/ai/tools";
+import { AI_TOOL_DECLARATIONS } from "@/lib/ai/tool-schemas";
 import { evaluateSupervisorFlags } from "@/lib/calculations";
 import { fromMytParts } from "@/lib/datetime";
+import {
+  OPS_TOOL_NAMES,
+  executeDeterministicOpsQuery,
+  type OpsDataProvider,
+} from "@/lib/ops-queries";
 import type { Order, Technician } from "@/lib/types";
 
 const TECHS: Technician[] = [
@@ -26,7 +31,9 @@ const TECHS: Technician[] = [
 // Anchor: Friday, 18 Dec 2026 12:00 MYT
 const ANCHOR = fromMytParts(2026, 12, 18, 12, 0, 0);
 
-function makeOrder(partial: Partial<Order> & { id: string; order_no: string }): Order {
+function makeOrder(
+  partial: Partial<Order> & { id: string; order_no: string }
+): Order {
   const status = partial.status ?? "Job Done";
   const quoted = partial.quoted_price ?? 180;
   const finalAmt = partial.completion?.final_amount ?? quoted;
@@ -155,14 +162,17 @@ const MOCK_ORDERS: Order[] = [
   }),
 ];
 
-const mockProvider: AiDataProvider = {
+const mockProvider: OpsDataProvider = {
   async getTechnicians() {
     return TECHS;
   },
   async getOrders(filters) {
     return MOCK_ORDERS.filter((o) => {
       if (filters?.status && o.status !== filters.status) return false;
-      if (filters?.technicianId && o.assigned_technician_id !== filters.technicianId) {
+      if (
+        filters?.technicianId &&
+        o.assigned_technician_id !== filters.technicianId
+      ) {
         return false;
       }
       return true;
@@ -170,9 +180,15 @@ const mockProvider: AiDataProvider = {
   },
 };
 
-describe("controlled AI tool handlers", () => {
+describe("deterministic ops-queries and Gemini schema contract", () => {
+  it("maps every Gemini tool schema 1-to-1 to the deterministic registry", () => {
+    const schemaNames = AI_TOOL_DECLARATIONS.map((d) => d.name).sort();
+    const registryNames = [...OPS_TOOL_NAMES].sort();
+    expect(schemaNames).toEqual(registryNames);
+  });
+
   it("retrieves technician completed jobs for last_week in MYT", async () => {
-    const res = await executeAiTool(
+    const res = await executeDeterministicOpsQuery(
       "get_technician_completed_jobs",
       { technician_name: "Ali", time_range: "last_week" },
       mockProvider,
@@ -186,7 +202,7 @@ describe("controlled AI tool handlers", () => {
   });
 
   it("ranks technicians correctly in get_technician_leaderboard for this_week", async () => {
-    const res = await executeAiTool(
+    const res = await executeDeterministicOpsQuery(
       "get_technician_leaderboard",
       { time_range: "this_week" },
       mockProvider,
@@ -201,7 +217,7 @@ describe("controlled AI tool handlers", () => {
   });
 
   it("computes daily summary for today in MYT", async () => {
-    const res = await executeAiTool(
+    const res = await executeDeterministicOpsQuery(
       "get_daily_summary",
       {},
       mockProvider,
@@ -212,7 +228,7 @@ describe("controlled AI tool handlers", () => {
   });
 
   it("returns supervisor-flagged orders filtered by flag_type", async () => {
-    const res = await executeAiTool(
+    const res = await executeDeterministicOpsQuery(
       "get_flagged_orders",
       { flag_type: "HIGH_EXTRA_CHARGES" },
       mockProvider,
@@ -225,7 +241,7 @@ describe("controlled AI tool handlers", () => {
   });
 
   it("filters orders by status and postponed_only", async () => {
-    const res = await executeAiTool(
+    const res = await executeDeterministicOpsQuery(
       "get_orders_by_status",
       { status: "Assigned", postponed_only: true },
       mockProvider,
@@ -238,7 +254,12 @@ describe("controlled AI tool handlers", () => {
   });
 
   it("rejects unknown tool names", async () => {
-    const res = await executeAiTool("drop_all_tables", {}, mockProvider, ANCHOR);
+    const res = await executeDeterministicOpsQuery(
+      "drop_all_tables",
+      {},
+      mockProvider,
+      ANCHOR
+    );
     expect(String(res.error)).toContain("Unknown tool");
   });
 });

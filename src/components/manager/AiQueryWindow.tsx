@@ -19,11 +19,17 @@ const SAMPLE_PROMPTS = [
   "What is the weather in Kuala Lumpur?",
 ];
 
+interface ToolTrace {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
 interface QueryMessage {
   id: string;
   question: string;
   answer?: string;
   toolsUsed?: string[];
+  toolTraces?: ToolTrace[];
   model?: string;
   timestampMyt?: string;
   error?: string;
@@ -88,6 +94,7 @@ export function AiQueryWindow() {
           question,
           answer: data.answer,
           toolsUsed: data.tools_used ?? [],
+          toolTraces: data.tool_traces ?? [],
           model: data.model,
           timestampMyt: data.timestamp_myt,
         },
@@ -119,14 +126,14 @@ export function AiQueryWindow() {
               AI Operations Query Window
             </h2>
             <p className="text-xs text-slate-600">
-              Controlled Gemini function calling across 5 read-only Supabase
-              tools (UTC+8 MYT).
+              Gemini handles natural-language intent &amp; synthesis; 5
+              deterministic Supabase functions handle all data retrieval (UTC+8).
             </p>
           </div>
         </div>
         <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-700">
           <Database className="h-3 w-3" />
-          Parameterized Retrieval Only
+          NL Layer → Deterministic Tools
         </span>
       </div>
 
@@ -227,18 +234,24 @@ export function AiQueryWindow() {
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span>Tools called:</span>
-                        {msg.toolsUsed && msg.toolsUsed.length > 0 ? (
-                          msg.toolsUsed.map((tool) => (
+                        <span>Deterministic queries executed:</span>
+                        {msg.toolTraces && msg.toolTraces.length > 0 ? (
+                          msg.toolTraces.map((trace, i) => (
                             <span
-                              key={tool}
+                              key={`${trace.tool}-${i}`}
                               className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-700 border border-indigo-200"
                             >
-                              {tool}
+                              {trace.tool}(
+                              {Object.keys(trace.args).length > 0
+                                ? JSON.stringify(trace.args)
+                                : ""}
+                              )
                             </span>
                           ))
                         ) : (
-                          <span className="italic">None (out-of-scope / direct)</span>
+                          <span className="italic">
+                            None (out-of-scope / direct)
+                          </span>
                         )}
                       </div>
                       {msg.model && (
