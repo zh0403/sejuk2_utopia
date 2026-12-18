@@ -1,13 +1,481 @@
-export default function ManagerPortalPlaceholder() {
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Archive,
+  CheckCircle2,
+  Eye,
+  Paperclip,
+  RefreshCw,
+  ShieldAlert,
+  Trophy,
+} from "lucide-react";
+import { AuditLogModal } from "@/components/admin/AuditLogModal";
+import { AiQueryWindow } from "@/components/manager/AiQueryWindow";
+import { KpiChart, type LeaderboardRow } from "@/components/manager/KpiChart";
+import { useRole } from "@/components/RoleProvider";
+import { StatusBadge, SupervisorFlagBadge } from "@/components/StatusBadge";
+import { formatMytDateTime, type TimeRangeKey } from "@/lib/datetime";
+import type { Order } from "@/lib/types";
+
+interface KpiResponse {
+  range: TimeRangeKey;
+  window: { startDateMyt: string; endDateMyt: string } | null;
+  summary: {
+    jobs_completed: number;
+    total_revenue: number;
+    postponed_count: number;
+    pending_review_count: number;
+    flagged_jobs_count: number;
+  };
+  leaderboard: LeaderboardRow[];
+  review_queue: Order[];
+}
+
+export default function ManagerPortalPage() {
+  const { role, setRole, getActorHeaders } = useRole();
+  const [range, setRange] = useState<TimeRangeKey>("this_week");
+  const [kpi, setKpi] = useState<KpiResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [inspectOrderId, setInspectOrderId] = useState<string | null>(null);
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
+
+  const loadKpi = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/kpi?range=${range}`, { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed loading KPI data");
+      setKpi(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed loading KPI data");
+    } finally {
+      setLoading(false);
+    }
+  }, [range]);
+
+  useEffect(() => {
+    loadKpi();
+  }, [loadKpi]);
+
+  async function handleTransition(orderId: string, toStatus: "Reviewed" | "Closed") {
+    setBusyOrderId(orderId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/orders/${orderId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...getActorHeaders(),
+        },
+        body: JSON.stringify({
+          action: "transition",
+          to_status: toStatus,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Status update failed");
+      await loadKpi();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Status update failed");
+    } finally {
+      setBusyOrderId(null);
+    }
+  }
+
+  const displayedReviewQueue = (kpi?.review_queue ?? []).filter((o) =>
+    flaggedOnly ? (o.supervisor_flags?.length ?? 0) > 0 : true
+  );
+
   return (
-    <div className="mx-auto max-w-4xl px-4 py-12 text-center">
-      <h1 className="text-xl font-bold text-slate-900">
-        Manager KPI Dashboard, Review Queue &amp; AI Query Window
-      </h1>
-      <p className="mt-2 text-sm text-slate-600">
-        Coming in Slices 4–6 — KPI metrics, leaderboard, supervisor flags,
-        review workflow, and Gemini function-calling assistant.
-      </p>
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
+      {/* Header + Range Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Manager Portal · KPI, Review &amp; AI Operations
+          </h1>
+          <p className="text-sm text-slate-600">
+            Monitor technician performance, inspect AI Workflow Supervisor
+            flags, review completed jobs, and query live operations.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs font-semibold">
+            {(
+              [
+                { key: "this_week", label: "This Week" },
+                { key: "last_week", label: "Last Week" },
+                { key: "all_time", label: "All Time" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setRange(opt.key)}
+                className={`rounded-lg px-3 py-1.5 transition-colors ${
+                  range === opt.key
+                    ? "bg-slate-900 text-white"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={loadKpi}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          </button>
+        </div>
+      </div>
+
+      {role !== "Manager" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              Acting as <strong>{role}</strong>. Marking jobs as{" "}
+              <strong>Reviewed</strong> or <strong>Closed</strong> is enforced
+              server-side for <strong>Manager</strong>.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRole("Manager")}
+            className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+          >
+            Switch to Manager
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+          {error}
+        </div>
+      )}
+
+      {/* KPI Cards */}
+      <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="text-xs font-medium text-slate-500">
+            Jobs Completed
+          </div>
+          <div className="mt-1.5 text-3xl font-bold text-slate-900">
+            {kpi?.summary.jobs_completed ?? "—"}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-500">
+            {kpi?.window
+              ? `${kpi.window.startDateMyt} → ${kpi.window.endDateMyt}`
+              : "All historical records"}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="text-xs font-medium text-slate-500">
+            Total Revenue
+          </div>
+          <div className="mt-1.5 text-3xl font-bold text-emerald-700">
+            RM {(kpi?.summary.total_revenue ?? 0).toFixed(2)}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-500">
+            Server-verified final amounts
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="text-xs font-medium text-slate-500">
+            Postponed / Rescheduled
+          </div>
+          <div className="mt-1.5 text-3xl font-bold text-orange-600">
+            {kpi?.summary.postponed_count ?? "—"}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-500">
+            Orders rescheduled in period
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-5 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-medium text-rose-700">
+            <span>Supervisor Flags</span>
+            <ShieldAlert className="h-4 w-4" />
+          </div>
+          <div className="mt-1.5 text-3xl font-bold text-rose-800">
+            {kpi?.summary.flagged_jobs_count ?? "—"}
+          </div>
+          <div className="mt-1 text-[11px] text-rose-700">
+            {kpi?.summary.pending_review_count ?? 0} Job Done awaiting review
+          </div>
+        </div>
+      </section>
+
+      {/* Leaderboard + Chart */}
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+            <Trophy className="h-4 w-4 text-amber-500" />
+            <h2 className="text-base font-bold text-slate-900">
+              Technician Leaderboard
+            </h2>
+          </div>
+
+          <div className="mt-3 overflow-x-auto">
+            <table className="min-w-full text-left text-xs">
+              <thead className="text-slate-500 border-b border-slate-100">
+                <tr>
+                  <th className="py-2 font-semibold">#</th>
+                  <th className="py-2 font-semibold">Technician</th>
+                  <th className="py-2 font-semibold text-right">Jobs</th>
+                  <th className="py-2 font-semibold text-right">Total (RM)</th>
+                  <th className="py-2 font-semibold text-right">Postponed</th>
+                  <th className="py-2 font-semibold text-right">Flags</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(kpi?.leaderboard ?? []).map((row, idx) => (
+                  <tr key={row.technician_id} className="hover:bg-slate-50">
+                    <td className="py-2.5 font-bold text-slate-400">
+                      {idx + 1}
+                    </td>
+                    <td className="py-2.5">
+                      <div className="font-semibold text-slate-900">
+                        {row.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {row.branch}
+                      </div>
+                    </td>
+                    <td className="py-2.5 text-right font-bold text-sky-700">
+                      {row.jobs_completed}
+                    </td>
+                    <td className="py-2.5 text-right font-semibold text-slate-900">
+                      RM {row.total_amount.toFixed(2)}
+                    </td>
+                    <td className="py-2.5 text-right text-slate-600">
+                      {row.postponed_count}
+                    </td>
+                    <td className="py-2.5 text-right">
+                      {row.flagged_count > 0 ? (
+                        <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 border border-rose-200">
+                          {row.flagged_count}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">0</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="pb-3 border-b border-slate-100">
+            <h2 className="text-base font-bold text-slate-900">
+              Jobs Completed vs. Revenue (RM)
+            </h2>
+          </div>
+          <div className="mt-3">
+            <KpiChart data={kpi?.leaderboard ?? []} />
+          </div>
+        </div>
+      </section>
+
+      {/* AI Operations Query Window */}
+      <AiQueryWindow />
+
+      {/* Manager Review Queue & AI Workflow Supervisor */}
+      <section className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Review Queue &amp; AI Workflow Supervisor (
+              {displayedReviewQueue.length})
+            </h2>
+            <p className="text-xs text-slate-600">
+              Inspect completed jobs (Job Done → Reviewed → Closed). Automatic
+              flags trigger for final amount &gt; 1.25× quote or 0 photos.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={flaggedOnly}
+              onChange={(e) => setFlaggedOnly(e.target.checked)}
+              className="rounded border-slate-300 text-rose-600"
+            />
+            Flagged anomalies only
+          </label>
+        </div>
+
+        <div className="divide-y divide-slate-100">
+          {displayedReviewQueue.length === 0 ? (
+            <div className="px-5 py-10 text-center text-sm text-slate-500">
+              No completed orders in the review queue matching this filter.
+            </div>
+          ) : (
+            displayedReviewQueue.map((order) => {
+              const flags = order.supervisor_flags ?? [];
+              const attachments = order.attachments ?? [];
+
+              return (
+                <div
+                  key={order.id}
+                  className={`p-5 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between ${
+                    flags.length > 0 ? "bg-rose-50/20" : "bg-white"
+                  }`}
+                >
+                  <div className="space-y-2 flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-sm font-bold text-slate-900">
+                        {order.order_no}
+                      </span>
+                      <StatusBadge status={order.status} />
+                      {flags.map((f) => (
+                        <SupervisorFlagBadge key={f.code} flag={f} />
+                      ))}
+                    </div>
+
+                    <div className="text-xs text-slate-600">
+                      <strong>{order.customer_name}</strong> ·{" "}
+                      {order.service_type} · Tech:{" "}
+                      <strong>{order.technician?.name ?? "—"}</strong> ·
+                      Completed{" "}
+                      {order.completed_at
+                        ? formatMytDateTime(order.completed_at)
+                        : "—"}
+                    </div>
+
+                    {order.completion && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                        <div>
+                          <span className="text-slate-500">Quoted:</span>{" "}
+                          <strong className="text-slate-900">
+                            RM {order.quoted_price.toFixed(2)}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Extra:</span>{" "}
+                          <strong className="text-slate-900">
+                            RM {order.completion.extra_charges.toFixed(2)}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Final:</span>{" "}
+                          <strong className="text-sky-800">
+                            RM {order.completion.final_amount.toFixed(2)}
+                          </strong>{" "}
+                          {order.completion.payment_received
+                            ? `(${order.completion.payment_method ?? "Paid"})`
+                            : "(Unpaid)"}
+                        </div>
+                        <div className="sm:col-span-3 text-slate-700">
+                          <strong>Work Done:</strong> {order.completion.work_done}
+                        </div>
+                        {order.completion.remarks && (
+                          <div className="sm:col-span-3 text-slate-600">
+                            <strong>Remarks:</strong> {order.completion.remarks}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {flags.length > 0 && (
+                      <div className="flex flex-col gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                        {flags.map((f) => (
+                          <div key={f.code} className="flex items-center gap-1.5">
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                            <span>{f.message}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Attachments */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1 text-slate-500">
+                        <Paperclip className="h-3.5 w-3.5" />
+                        {attachments.length} attachment(s):
+                      </span>
+                      {attachments.length === 0 ? (
+                        <span className="font-medium text-amber-700">
+                          None uploaded
+                        </span>
+                      ) : (
+                        attachments.map((att) => (
+                          <a
+                            key={att.id}
+                            href={att.public_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:bg-sky-50"
+                          >
+                            {att.file_name}
+                          </a>
+                        ))
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Review Actions */}
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setInspectOrderId(order.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Audit
+                    </button>
+
+                    {order.status === "Job Done" && (
+                      <button
+                        type="button"
+                        disabled={busyOrderId === order.id}
+                        onClick={() => handleTransition(order.id, "Reviewed")}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-teal-700 disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {busyOrderId === order.id ? "Saving..." : "Mark Reviewed"}
+                      </button>
+                    )}
+
+                    {order.status === "Reviewed" && (
+                      <button
+                        type="button"
+                        disabled={busyOrderId === order.id}
+                        onClick={() => handleTransition(order.id, "Closed")}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        {busyOrderId === order.id ? "Closing..." : "Close Order"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
+
+      {inspectOrderId && (
+        <AuditLogModal
+          orderId={inspectOrderId}
+          onClose={() => setInspectOrderId(null)}
+        />
+      )}
     </div>
   );
 }
