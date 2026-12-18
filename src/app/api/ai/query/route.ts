@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireActor } from "@/lib/auth";
 import {
   AiRateLimitError,
+  AiServiceUnavailableError,
   runAiOperationsQuery,
 } from "@/lib/ai/query-engine";
 
@@ -38,6 +39,9 @@ export async function POST(request: Request) {
   } catch (err) {
     if (err instanceof AiRateLimitError) {
       return NextResponse.json({ error: err.message }, { status: 429 });
+    }
+    if (err instanceof AiServiceUnavailableError) {
+      return NextResponse.json({ error: err.message }, { status: 503 });
     }
     const message =
       err instanceof Error ? err.message : "Failed to run AI operations query.";

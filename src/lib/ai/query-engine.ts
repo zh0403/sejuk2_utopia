@@ -1,4 +1,4 @@
-import { GoogleGenAI, type Content } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, type Content } from "@google/genai";
 import {
   formatMytDateTime,
   getMytDateString,
@@ -28,6 +28,13 @@ export class AiRateLimitError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "AiRateLimitError";
+  }
+}
+
+export class AiServiceUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AiServiceUnavailableError";
   }
 }
 
@@ -63,9 +70,154 @@ function isRateLimitError(err: unknown): boolean {
   );
 }
 
+function isFailoverEligibleError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const maybe = err as { status?: number; code?: number; message?: string };
+  if (maybe.status === 503 || maybe.code === 503 || maybe.status === 404) {
+    return true;
+  }
+  const msg = String(maybe.message ?? "").toLowerCase();
+  return (
+    msg.includes("503") ||
+    msg.includes("unavailable") ||
+    msg.includes("high demand") ||
+    msg.includes("overloaded") ||
+    msg.includes("not found") ||
+    msg.includes("timed out")
+  );
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Gemini request timed out after ${ms}ms`)),
+          ms
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function executeWithModel(params: {
+  ai: GoogleGenAI;
+  model: string;
+  question: string;
+  systemInstruction: string;
+  provider: OpsDataProvider;
+  now: Date;
+}): Promise<AiQueryResult> {
+  const { ai, model, question, systemInstruction, provider, now } = params;
+
+  const contents: Content[] = [
+    {
+      role: "user",
+      parts: [{ text: question }],
+    },
+  ];
+
+  const toolsUsed: string[] = [];
+  const toolTraces: ToolTrace[] = [];
+  const MAX_TOOL_ROUNDS = 2;
+  const CALL_TIMEOUT_MS = 15_000;
+  const thinkingConfig = model.startsWith("gemini-4-")
+    ? { thinkingLevel: ThinkingLevel.LOW }
+    : undefined;
+
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction,
+          temperature: 0.2,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
+          tools: [{ functionDeclarations: AI_TOOL_DECLARATIONS }],
+        },
+      }),
+      CALL_TIMEOUT_MS
+    );
+
+    const functionCalls = response.functionCalls;
+    if (!functionCalls || functionCalls.length === 0) {
+      const finalText =
+        response.text?.trim() ||
+        "I couldn't generate an operational answer for that query. Please try rephrasing.";
+      return {
+        answer: finalText,
+        tools_used: Array.from(new Set(toolsUsed)),
+        tool_traces: toolTraces,
+        model,
+        timestamp_myt: formatMytDateTime(now),
+      };
+    }
+
+    const modelContent = response.candidates?.[0]?.content;
+    if (modelContent) {
+      contents.push(modelContent);
+    }
+
+    const responseParts = [];
+    for (const call of functionCalls) {
+      const toolName = call.name ?? "unknown";
+      const args = (call.args ?? {}) as Record<string, unknown>;
+      toolsUsed.push(toolName);
+      toolTraces.push({ tool: toolName, args });
+
+      const result = await executeDeterministicOpsQuery(
+        toolName,
+        args,
+        provider,
+        now
+      );
+      responseParts.push({
+        functionResponse: {
+          name: toolName,
+          response: result,
+        },
+      });
+    }
+
+    contents.push({
+      role: "user",
+      parts: responseParts,
+    });
+  }
+
+  const finalRes = await withTimeout(
+    ai.models.generateContent({
+      model,
+      contents,
+      config: {
+        systemInstruction,
+        temperature: 0.2,
+        ...(thinkingConfig ? { thinkingConfig } : {}),
+      },
+    }),
+    CALL_TIMEOUT_MS
+  );
+
+  return {
+    answer:
+      finalRes.text?.trim() ||
+      "Retrieved operational data, but could not format a summary.",
+    tools_used: Array.from(new Set(toolsUsed)),
+    tool_traces: toolTraces,
+    model,
+    timestamp_myt: formatMytDateTime(now),
+  };
+}
+
 /**
  * Natural-Language Orchestration Layer (Gemini API).
  * Delegates all data retrieval and calculations to deterministic functions in src/lib/ops-queries.ts.
+ * Includes automatic failover when the primary model returns 503 UNAVAILABLE or times out.
  */
 export async function runAiOperationsQuery(
   question: string,
@@ -79,103 +231,65 @@ export async function runAiOperationsQuery(
     );
   }
 
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const primaryModel = (
+    process.env.GEMINI_MODEL || "gemini-4-hydrogen"
+  ).trim();
+  const configuredFallback = (
+    process.env.GEMINI_FALLBACK_MODEL || "gemini-3.8-flash"
+  ).trim();
+
+  const candidateModels = Array.from(
+    new Set(
+      [
+        primaryModel,
+        configuredFallback,
+        "gemini-3.8-flash",
+        "gemini-3-flash-preview",
+      ].filter(Boolean)
+    )
+  );
+
   const ai = new GoogleGenAI({ apiKey });
   const systemInstruction = buildSystemInstruction(now);
 
-  const contents: Content[] = [
-    {
-      role: "user",
-      parts: [{ text: question }],
-    },
-  ];
+  let lastError: unknown = null;
 
-  const toolsUsed: string[] = [];
-  const toolTraces: ToolTrace[] = [];
-  const MAX_TOOL_ROUNDS = 2;
-
-  try {
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const response = await ai.models.generateContent({
+  for (let i = 0; i < candidateModels.length; i++) {
+    const model = candidateModels[i];
+    try {
+      return await executeWithModel({
+        ai,
         model,
-        contents,
-        config: {
-          systemInstruction,
-          temperature: 0.2,
-          tools: [{ functionDeclarations: AI_TOOL_DECLARATIONS }],
-        },
-      });
-
-      const functionCalls = response.functionCalls;
-      if (!functionCalls || functionCalls.length === 0) {
-        const finalText =
-          response.text?.trim() ||
-          "I couldn't generate an operational answer for that query. Please try rephrasing.";
-        return {
-          answer: finalText,
-          tools_used: Array.from(new Set(toolsUsed)),
-          tool_traces: toolTraces,
-          model,
-          timestamp_myt: formatMytDateTime(now),
-        };
-      }
-
-      const modelContent = response.candidates?.[0]?.content;
-      if (modelContent) {
-        contents.push(modelContent);
-      }
-
-      const responseParts = [];
-      for (const call of functionCalls) {
-        const toolName = call.name ?? "unknown";
-        const args = (call.args ?? {}) as Record<string, unknown>;
-        toolsUsed.push(toolName);
-        toolTraces.push({ tool: toolName, args });
-
-        const result = await executeDeterministicOpsQuery(
-          toolName,
-          args,
-          provider,
-          now
-        );
-        responseParts.push({
-          functionResponse: {
-            name: toolName,
-            response: result,
-          },
-        });
-      }
-
-      contents.push({
-        role: "user",
-        parts: responseParts,
-      });
-    }
-
-    const finalRes = await ai.models.generateContent({
-      model,
-      contents,
-      config: {
+        question,
         systemInstruction,
-        temperature: 0.2,
-      },
-    });
-
-    return {
-      answer:
-        finalRes.text?.trim() ||
-        "Retrieved operational data, but could not format a summary.",
-      tools_used: Array.from(new Set(toolsUsed)),
-      tool_traces: toolTraces,
-      model,
-      timestamp_myt: formatMytDateTime(now),
-    };
-  } catch (err) {
-    if (isRateLimitError(err)) {
-      throw new AiRateLimitError(
-        "AI Assistant is temporarily rate-limited (429). Please wait a few seconds and try again."
-      );
+        provider,
+        now,
+      });
+    } catch (err) {
+      lastError = err;
+      if (isRateLimitError(err)) {
+        throw new AiRateLimitError(
+          "AI Assistant is temporarily rate-limited (429). Please wait a few seconds and try again."
+        );
+      }
+      const hasNext = i < candidateModels.length - 1;
+      if (hasNext && isFailoverEligibleError(err)) {
+        console.warn(
+          `[AI Query] Model "${model}" unavailable/slow, failing over to "${candidateModels[i + 1]}".`
+        );
+        continue;
+      }
+      break;
     }
-    throw err;
   }
+
+  if (isFailoverEligibleError(lastError)) {
+    throw new AiServiceUnavailableError(
+      "AI model is temporarily experiencing high demand (503). Please retry in a few seconds."
+    );
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Failed to execute AI operations query.");
 }
