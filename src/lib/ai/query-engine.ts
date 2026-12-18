@@ -92,7 +92,7 @@ export async function runAiOperationsQuery(
 
   const toolsUsed: string[] = [];
   const toolTraces: ToolTrace[] = [];
-  const MAX_TOOL_ROUNDS = 3;
+  const MAX_TOOL_ROUNDS = 2;
 
   try {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {

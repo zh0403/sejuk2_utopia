@@ -6,6 +6,8 @@ import {
   runAiOperationsQuery,
 } from "@/lib/ai/query-engine";
 
+export const maxDuration = 60;
+
 const querySchema = z.object({
   question: z
     .string()

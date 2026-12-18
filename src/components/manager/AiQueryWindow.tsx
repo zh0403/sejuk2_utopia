@@ -50,6 +50,9 @@ export function AiQueryWindow() {
     setInput("");
     setLoading(true);
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
+
     try {
       const res = await fetch("/api/ai/query", {
         method: "POST",
@@ -58,17 +61,31 @@ export function AiQueryWindow() {
           ...getActorHeaders(),
         },
         body: JSON.stringify({ question }),
+        signal: controller.signal,
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: Record<string, unknown> = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+      } catch {
+        data = {
+          error:
+            res.status === 504
+              ? "Request timed out on the server (504). Please retry or check GEMINI_MODEL."
+              : `Unexpected non-JSON response (HTTP ${res.status}).`,
+        };
+      }
+
       if (res.status === 429) {
         setMessages((prev) => [
           {
             id: msgId,
             question,
-            error:
+            error: String(
               data.error ||
-              "AI rate limit reached (429). Please wait a few seconds and retry.",
+                "AI rate limit reached (429). Please wait a few seconds and retry."
+            ),
             isRateLimited: true,
           },
           ...prev,
@@ -81,7 +98,9 @@ export function AiQueryWindow() {
           {
             id: msgId,
             question,
-            error: data.error || "Could not process AI query.",
+            error: String(
+              data.error || `Could not process AI query (HTTP ${res.status}).`
+            ),
           },
           ...prev,
         ]);
@@ -92,24 +111,30 @@ export function AiQueryWindow() {
         {
           id: msgId,
           question,
-          answer: data.answer,
-          toolsUsed: data.tools_used ?? [],
-          toolTraces: data.tool_traces ?? [],
-          model: data.model,
-          timestampMyt: data.timestamp_myt,
+          answer: String(data.answer ?? ""),
+          toolsUsed: (data.tools_used as string[]) ?? [],
+          toolTraces: (data.tool_traces as ToolTrace[]) ?? [],
+          model: data.model ? String(data.model) : undefined,
+          timestampMyt: data.timestamp_myt
+            ? String(data.timestamp_myt)
+            : undefined,
         },
         ...prev,
       ]);
-    } catch {
+    } catch (err) {
+      const isAbort = err instanceof DOMException && err.name === "AbortError";
       setMessages((prev) => [
         {
           id: msgId,
           question,
-          error: "Network error contacting /api/ai/query.",
+          error: isAbort
+            ? "AI query timed out after 45 seconds. Please retry or check Vercel logs / GEMINI_MODEL."
+            : "Network error contacting /api/ai/query.",
         },
         ...prev,
       ]);
     } finally {
+      window.clearTimeout(timeoutId);
       setLoading(false);
     }
   }
@@ -118,7 +143,7 @@ export function AiQueryWindow() {
     <section className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-gradient-to-r from-sky-50 via-white to-indigo-50 px-5 py-4">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
             <Sparkles className="h-4 w-4" />
           </div>
           <div>
