@@ -9,11 +9,11 @@ An internal field-service operations platform for **Sejuk Sejuk Service Sdn Bhd*
 | Module | Route | Highlights |
 | --- | --- | --- |
 | **Operations Hub & Role Switcher** | `/` (Global Header) | Live status counts, quick portal entry, and interactive Role Switcher (`Admin`, `Technician` [Ali, John, Bala, Yusoff], `Manager`) passed via `x-actor-role`, `x-actor-name`, and `x-technician-id` headers and validated server-side on every mutation. |
-| **Module 1 — Admin Portal (Desktop)** | `/admin` | Order creation form with auto-generated `ORD-YYYYMMDD-XXXX` IDs (MYT), inline technician assignment, status filter pills, search, postpone/reschedule tracking, post-submit summary modal, WhatsApp technician dispatch deep-link, and chronological Audit Trail viewer. |
-| **Module 2 — Technician Portal (Mobile-First)** | `/technician` | Thumb-friendly field interface filtered to the active technician's jobs, one-tap status transitions (`Assigned → In Progress → Job Done`), work completion sheet with server-calculated final amount, up to **6** photo/video/PDF uploads to Supabase Storage, and optional payment recording (`Cash`, `DuitNow QR`, `Bank Transfer`, `Card`). |
+| **Module 1 — Admin Portal (Desktop)** | `/admin` | Full-width Service Orders table with a slide-over **New Service Order** drawer, auto-generated `ORD-YYYYMMDD-XXXX` IDs (MYT), split Date/Clock picker (`+1d/+3d/+1w` shortcuts & customizable preferred time slots), inline technician assignment, 6-field scoped search + status filters, custom reschedule modal, fixed 3-button action row (**WA**, **Reschedule**, **History**), post-submit summary modal, and chronological Order History viewer. |
+| **Module 2 — Technician Portal (Mobile-First)** | `/technician` | Thumb-friendly field interface filtered to the active technician's jobs, one-tap status transitions (`Assigned → In Progress → Job Done`), work completion sheet with server-calculated final amount, split uploaders (up to **3** work proofs + **3** payment/parts receipts = **≤ 6** files in Supabase Storage), and optional payment recording (`Cash`, `DuitNow QR`, `Bank Transfer`, `Card`). |
 | **Module 3 — WhatsApp Notification Trigger** | `POST /api/orders/[id]/complete` | Automatically generates a pre-filled `https://wa.me/` customer feedback link on `Job Done` and logs a `MANAGER_NOTIFIED` event into `audit_logs` for the Manager review queue. |
-| **Manager KPI, Review Queue & AI Workflow Supervisor** | `/manager` | `This Week` / `Last Week` / `All Time` KPI cards (MYT), technician leaderboard, Jobs vs. Revenue Recharts bar chart, review queue (`Job Done → Reviewed → Closed`), and automated anomaly flags (`final_amount > quoted_price * 1.25` or `0` photos uploaded). |
-| **AI Operations Query Window** | `/manager` (`POST /api/ai/query`) | Server-side `@google/genai` function calling bound to **5 parameterized, read-only Supabase tools** with UTC+8 date context injection, clickable sample prompt chips, tool-call transparency pills, graceful `429` handling, and explicit out-of-scope refusal. |
+| **Manager KPI, Review Queue & AI Workflow Supervisor** | `/manager` | `This Week` / `Last Week` / `All Time` KPI cards (MYT), technician leaderboard, Jobs vs. Revenue Recharts bar chart, full-width review queue (`Job Done → Reviewed → Closed`), and severity-matched anomaly flags (`final_amount > quoted_price * 1.25` or `0` photos uploaded). |
+| **AI Operations Query Window** | `/manager` (`POST /api/ai/query`) | Server-side `@google/genai` function calling bound to **5 parameterized, read-only Supabase tools** with UTC+8 date context, chronological chat history, plain-English collapsible **View steps** process checklist, automatic model failover + deterministic Round-2 fallback, graceful `429` handling, and explicit out-of-scope refusal. |
 
 ---
 
@@ -65,7 +65,7 @@ To guarantee accuracy and prevent hallucinated numbers or raw SQL injection, the
    - `getFlaggedOrders(flag_type?)` — Completed orders flagged by the AI Workflow Supervisor (`HIGH_EXTRA_CHARGES` or `MISSING_PHOTOS`).
    - `getOrdersByStatus(status, postponed_only?)` — Operational queue filtered by status and/or postponement.
 2. **Natural-Language Layer (`src/lib/ai/tool-schemas.ts` + `src/lib/ai/query-engine.ts`)**:
-   `@google/genai` function calling is used strictly for natural-language intent understanding, parameter extraction, multi-tool routing, out-of-scope refusal, and clear managerial response synthesis. The UI displays the exact deterministic function call and extracted arguments (`tool_traces`) alongside every answer.
+   `@google/genai` function calling (`ThinkingLevel.LOW`, `maxOutputTokens: 512`) is used strictly for natural-language intent understanding, parameter extraction, parallel multi-tool routing, out-of-scope refusal, and clear managerial response synthesis. The chat UI translates each tool call into a collapsible, plain-English **View steps** checklist for non-technical managers, and if Round-2 synthesis ever times out or hits a transient API error, the server preserves the fetched Supabase records and returns an instant deterministic summary instead of failing.
 
 ### Supported AI Queries
 - *"What jobs did technician Ali complete last week?"*
@@ -100,7 +100,8 @@ To guarantee accuracy and prevent hallucinated numbers or raw SQL injection, the
    SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
    SUPABASE_STORAGE_BUCKET=job-attachments
    GEMINI_API_KEY=your_gemini_api_key
-   GEMINI_MODEL=gemini-2.5-flash
+   GEMINI_MODEL=gemini-helium
+   GEMINI_FALLBACK_MODEL=gemini-4-hydrogen
    ```
 4. **Seed realistic Malaysian demo data (idempotent)**
    ```bash
