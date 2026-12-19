@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { CalendarClock, X } from "lucide-react";
+import { ScheduledDateTimePicker } from "./ScheduledDateTimePicker";
 import { formatMytDateTime } from "@/lib/datetime";
 import type { Order } from "@/lib/types";
 
@@ -116,18 +117,13 @@ export function RescheduleModal({
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              New Scheduled Date &amp; Time (MYT) *
-            </label>
-            <input
-              type="datetime-local"
-              required
-              value={scheduledLocal}
-              onChange={(e) => setScheduledLocal(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
-            />
-          </div>
+          <ScheduledDateTimePicker
+            value={scheduledLocal}
+            onChange={setScheduledLocal}
+            dateLabel="New Date (MYT) *"
+            timeLabel="New Time (MYT) *"
+            accentColor="orange"
+          />
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">

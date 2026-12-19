@@ -22,9 +22,7 @@ export default function TechnicianPortalPage() {
   const {
     role,
     setRole,
-    technicians,
     activeTechnician,
-    setActiveTechnicianId,
     getActorHeaders,
   } = useRole();
 
@@ -129,29 +127,6 @@ export default function TechnicianPortalPage() {
         </button>
       </div>
 
-      {/* Quick Tech Pills for Demo */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-        {technicians.map((tech) => {
-          const isSelected = tech.id === activeTechnician?.id;
-          return (
-            <button
-              key={tech.id}
-              type="button"
-              onClick={() => {
-                setActiveTechnicianId(tech.id);
-                if (role !== "Technician") setRole("Technician");
-              }}
-              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                isSelected
-                  ? "bg-sky-600 text-white shadow-sm"
-                  : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              {tech.name}
-            </button>
-          );
-        })}
-      </div>
 
       {role !== "Technician" && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">

@@ -359,8 +359,19 @@ export default function ManagerPortalPage() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search order, customer..."
-                  className="w-full rounded-lg border border-slate-200 pl-8 pr-2.5 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-200 pl-8 pr-7 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
                 />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    aria-label="Clear search"
+                    title="Clear search"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
               <label className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 cursor-pointer">
                 <input
