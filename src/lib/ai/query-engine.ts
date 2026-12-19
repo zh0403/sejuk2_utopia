@@ -125,9 +125,10 @@ async function executeWithModel(params: {
   const toolTraces: ToolTrace[] = [];
   const MAX_TOOL_ROUNDS = 2;
   const CALL_TIMEOUT_MS = 15_000;
-  const thinkingConfig = model.startsWith("gemini-4-")
-    ? { thinkingLevel: ThinkingLevel.LOW }
-    : undefined;
+  const thinkingConfig =
+    model.startsWith("gemini-4-") || model === "gemini-helium"
+      ? { thinkingLevel: ThinkingLevel.LOW }
+      : undefined;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const response = await withTimeout(
@@ -232,10 +233,10 @@ export async function runAiOperationsQuery(
   }
 
   const primaryModel = (
-    process.env.GEMINI_MODEL || "gemini-4-hydrogen"
+    process.env.GEMINI_MODEL || "gemini-helium"
   ).trim();
   const configuredFallback = (
-    process.env.GEMINI_FALLBACK_MODEL || "gemini-3.8-flash"
+    process.env.GEMINI_FALLBACK_MODEL || "gemini-4-hydrogen"
   ).trim();
 
   const candidateModels = Array.from(
@@ -243,6 +244,7 @@ export async function runAiOperationsQuery(
       [
         primaryModel,
         configuredFallback,
+        "gemini-4-hydrogen",
         "gemini-3.8-flash",
         "gemini-3-flash-preview",
       ].filter(Boolean)
