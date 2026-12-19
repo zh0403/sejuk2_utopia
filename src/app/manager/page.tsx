@@ -142,12 +142,10 @@ export default function ManagerPortalPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Manager Portal · KPI, Review &amp; History
+            Manager Dashboard
           </h1>
           <p className="text-sm text-slate-600">
-            Monitor technician performance, inspect AI Workflow Supervisor
-            flags, review &amp; close orders, and launch the floating AI Ops
-            assistant anytime.
+            Track team performance, approve completed jobs, and ask AI Ops for quick answers.
           </p>
         </div>
 
@@ -189,9 +187,8 @@ export default function ManagerPortalPage() {
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
             <span>
-              Acting as <strong>{role}</strong>. Marking jobs as{" "}
-              <strong>Reviewed</strong> or <strong>Closed</strong> is enforced
-              server-side for <strong>Manager</strong>.
+              Currently viewing as <strong>{role}</strong>. Switch to{" "}
+              <strong>Manager</strong> to review or close orders.
             </span>
           </div>
           <button
@@ -234,25 +231,25 @@ export default function ManagerPortalPage() {
             RM {(kpi?.summary.total_revenue ?? 0).toFixed(2)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500">
-            Server-verified final amounts
+            Completed job revenue
           </div>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="text-xs font-medium text-slate-500">
-            Postponed / Rescheduled
+            Rescheduled
           </div>
           <div className="mt-1.5 text-3xl font-bold text-orange-600">
             {kpi?.summary.postponed_count ?? "—"}
           </div>
           <div className="mt-1 text-[11px] text-slate-500">
-            Orders rescheduled in period
+            Postponed appointments
           </div>
         </div>
 
-        <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-5 shadow-sm">
+        <div className="rounded-2xl border border-rose-200/80 bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between text-xs font-medium text-rose-700">
-            <span>Supervisor Flags</span>
+            <span>Flagged Jobs</span>
             <ShieldAlert className="h-4 w-4 shrink-0" />
           </div>
           <div className="mt-1.5 text-3xl font-bold text-rose-800">
@@ -346,9 +343,7 @@ export default function ManagerPortalPage() {
                 Review Queue &amp; Order History ({displayedOrders.length})
               </h2>
               <p className="text-xs text-slate-600">
-                Review completed jobs (Job Done → Reviewed → Closed) or inspect
-                full order history. Flags trigger for final amount &gt; 1.25×
-                quote or 0 photos.
+                Approve completed jobs or check flagged items (extra charges &gt;25% or missing photos).
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -527,7 +522,7 @@ export default function ManagerPortalPage() {
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <Eye className="h-3.5 w-3.5" />
-                      Audit
+                      History
                     </button>
 
                     {order.status === "Job Done" && (

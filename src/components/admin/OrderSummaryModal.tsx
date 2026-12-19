@@ -18,7 +18,7 @@ export function OrderSummaryModal({
   order,
   whatsappDispatchUrl,
   title = "Service Order Created",
-  subtitle = "Saved to database and recorded in audit trail",
+  subtitle = "Order saved and ready for dispatch",
   onClose,
 }: OrderSummaryModalProps) {
   return (
@@ -89,7 +89,7 @@ export function OrderSummaryModal({
               <dd className="font-medium text-slate-900">
                 {order.technician
                   ? `${order.technician.name} (${order.technician.branch} · ${order.technician.phone})`
-                  : "Unassigned (Pending in New queue)"}
+                  : "Unassigned"}
               </dd>
             </div>
           </dl>

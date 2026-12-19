@@ -15,9 +15,9 @@ import type { Role } from "@/lib/types";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: Snowflake },
-  { href: "/admin", label: "Admin Portal", icon: ClipboardList },
+  { href: "/admin", label: "Admin", icon: ClipboardList },
   { href: "/technician", label: "Technician", icon: Wrench },
-  { href: "/manager", label: "Manager & AI", icon: LayoutDashboard },
+  { href: "/manager", label: "Manager", icon: LayoutDashboard },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -44,7 +44,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   Sejuk Sejuk Service
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  Operations &amp; AI Portal
+                  Service Operations
                 </div>
               </div>
             </Link>
@@ -78,7 +78,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5">
             <UserCheck className="h-4 w-4 text-sky-600 shrink-0" />
             <span className="hidden sm:inline text-xs font-medium text-slate-500">
-              Acting as:
+              Role:
             </span>
             <select
               aria-label="Select Role"

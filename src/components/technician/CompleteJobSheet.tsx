@@ -231,15 +231,14 @@ export function CompleteJobSheet({
                   <CheckCircle2 className="h-6 w-6 text-emerald-600 shrink-0 mt-0.5" />
                   <div>
                     <h3 className="text-sm font-bold text-emerald-900">
-                      Job Done &amp; Manager Notified
+                      Job Completed
                     </h3>
                     <p className="mt-1 text-xs text-emerald-800">
-                      Completion recorded with server-verified final amount{" "}
+                      Saved with final total{" "}
                       <strong>
                         RM {completedResult.order.completion?.final_amount.toFixed(2)}
                       </strong>
-                      . Manager review notification has been logged to the audit
-                      trail.
+                      . Your manager has been notified for review.
                     </p>
                   </div>
                 </div>
@@ -249,7 +248,7 @@ export function CompleteJobSheet({
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 space-y-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
                     <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
-                    AI Workflow Supervisor Flags Raised
+                    Flagged for Manager Review
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {completedResult.flags.map((f) => (
@@ -449,8 +448,7 @@ export function CompleteJobSheet({
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Upload DuitNow QR transfer slip or spare-parts purchase receipt
-                  to support extra charges.
+                  Optional: transfer slip or spare-parts receipt.
                 </p>
 
                 <input
@@ -578,7 +576,7 @@ export function CompleteJobSheet({
                 className="w-full rounded-xl bg-sky-600 px-4 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-sky-700 disabled:opacity-60"
               >
                 {submitting
-                  ? "Submitting Completion..."
+                  ? "Saving..."
                   : `Mark Job Done · RM ${previewFinal.toFixed(2)}`}
               </button>
             </form>

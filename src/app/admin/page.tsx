@@ -195,7 +195,7 @@ export default function AdminPortalPage() {
         order: data.order,
         whatsappUrl: data.whatsapp_dispatch_url ?? null,
         title: "Service Order Created",
-        subtitle: "Saved to database and recorded in audit trail",
+        subtitle: "Order saved and ready for dispatch",
       });
 
       // Reset form
@@ -240,7 +240,7 @@ export default function AdminPortalPage() {
         order: data.order,
         whatsappUrl: data.whatsapp_dispatch_url ?? null,
         title: wasAssigned ? "Technician Reassigned" : "Technician Assigned",
-        subtitle: "Assignment updated and recorded in audit trail",
+        subtitle: "Technician assignment updated",
       });
 
       await loadOrders();
@@ -280,11 +280,10 @@ export default function AdminPortalPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Admin Portal · Order Dispatch
+            Admin Desk
           </h1>
           <p className="text-sm text-slate-600">
-            Create service orders, assign field technicians, and dispatch via
-            WhatsApp.
+            Create bookings, assign technicians, and send WhatsApp updates.
           </p>
         </div>
         <button
@@ -302,9 +301,8 @@ export default function AdminPortalPage() {
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
             <span>
-              You are currently acting as <strong>{role}</strong>. Creating or
-              assigning orders is enforced server-side for <strong>Admin</strong>{" "}
-              only.
+              Currently viewing as <strong>{role}</strong>. Switch to{" "}
+              <strong>Admin</strong> to create or assign orders.
             </span>
           </div>
           <button

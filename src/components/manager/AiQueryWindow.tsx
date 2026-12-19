@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import {
   AlertCircle,
   Bot,
-  Database,
+  ChevronDown,
   Maximize2,
   Minimize2,
   PanelRight,
@@ -79,8 +79,8 @@ export function AiQueryWindow() {
         data = {
           error:
             res.status === 504
-              ? "Request timed out on the server (504). Please retry or check GEMINI_MODEL."
-              : `Unexpected non-JSON response (HTTP ${res.status}).`,
+              ? "The request took too long. Please try again."
+              : "Something went wrong. Please try again.",
         };
       }
 
@@ -91,7 +91,7 @@ export function AiQueryWindow() {
             question,
             error: String(
               data.error ||
-                "AI rate limit reached (429). Please wait a few seconds and retry."
+                "Too many questions at once. Please wait a few seconds and try again."
             ),
             isRateLimited: true,
           },
@@ -106,7 +106,7 @@ export function AiQueryWindow() {
             id: msgId,
             question,
             error: String(
-              data.error || `Could not process AI query (HTTP ${res.status}).`
+              data.error || "Couldn't answer that right now. Please try again."
             ),
           },
           ...prev,
@@ -135,8 +135,8 @@ export function AiQueryWindow() {
           id: msgId,
           question,
           error: isAbort
-            ? "AI query timed out after 45 seconds. Please retry or check Vercel logs / GEMINI_MODEL."
-            : "Network error contacting /api/ai/query.",
+            ? "The request took too long. Please try again."
+            : "Couldn't reach the assistant. Please check your connection and try again.",
         },
         ...prev,
       ]);
@@ -152,7 +152,7 @@ export function AiQueryWindow() {
       <button
         type="button"
         onClick={() => setMode("popup")}
-        aria-label="Open AI Operations Assistant"
+        aria-label="Open AI Ops Assistant"
         className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 transition hover:bg-indigo-700 hover:scale-[1.02] active:scale-95"
       >
         <Sparkles className="h-4 w-4 shrink-0" />
@@ -173,23 +173,19 @@ export function AiQueryWindow() {
     : "fixed bottom-4 right-4 z-50 flex w-[calc(100vw-2rem)] sm:w-[420px] h-[580px] max-h-[82vh] flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden";
 
   return (
-    <aside
-      aria-label="AI Operations Query Assistant"
-      className={containerClasses}
-    >
+    <aside aria-label="AI Ops Assistant" className={containerClasses}>
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-gradient-to-r from-sky-50 via-white to-indigo-50 px-4 py-3 shrink-0">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
             <Sparkles className="h-4 w-4" />
           </div>
           <div className="min-w-0">
             <h2 className="truncate text-sm font-bold text-slate-900">
-              AI Operations Assistant
+              AI Ops Assistant
             </h2>
-            <p className="truncate text-[11px] text-slate-500 flex items-center gap-1">
-              <Database className="h-3 w-3 shrink-0 text-indigo-500" />
-              NL Layer → 5 Deterministic Tools (UTC+8)
+            <p className="truncate text-[11px] text-slate-500">
+              Live operations data · Malaysia time
             </p>
           </div>
         </div>
@@ -208,7 +204,7 @@ export function AiQueryWindow() {
                 ? "Collapse to floating pop-up"
                 : "Expand to full right side panel"
             }
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
           >
             {isSidebar ? (
               <Minimize2 className="h-4 w-4" />
@@ -221,7 +217,7 @@ export function AiQueryWindow() {
             onClick={() => setMode("minimized")}
             title="Minimize AI Assistant"
             aria-label="Minimize AI Assistant"
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
           >
             <X className="h-4 w-4" />
           </button>
@@ -235,7 +231,8 @@ export function AiQueryWindow() {
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
               <span>
-                Requires <strong>Manager</strong> or <strong>Admin</strong> role.
+                Switch to <strong>Manager</strong> or <strong>Admin</strong> to
+                ask questions.
               </span>
             </div>
             <button
@@ -251,7 +248,7 @@ export function AiQueryWindow() {
         {/* Clickable Sample Prompt Chips */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            <span>Sample Queries</span>
+            <span>Quick Questions</span>
             {!isSidebar && (
               <button
                 type="button"
@@ -259,7 +256,7 @@ export function AiQueryWindow() {
                 className="inline-flex items-center gap-1 normal-case font-medium text-indigo-600 hover:underline"
               >
                 <Maximize2 className="h-3 w-3" />
-                Dock panel
+                Expand
               </button>
             )}
           </div>
@@ -281,18 +278,18 @@ export function AiQueryWindow() {
         {/* Results Feed */}
         {messages.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-5 text-center text-xs text-slate-500">
-            Tap any sample prompt above or ask a question about technician jobs,
-            weekly rankings, daily counts, or supervisor flags.
+            Pick a question above or ask about jobs, team stats, or flagged
+            orders.
           </div>
         ) : (
           <div className="space-y-3">
             {messages.map((msg) => (
               <div
                 key={msg.id}
-                className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2 text-xs"
+                className="rounded-xl border border-slate-200/90 bg-slate-50/70 p-3.5 space-y-2 text-xs"
               >
                 <div className="font-semibold text-slate-900">
-                  Q: {msg.question}
+                  {msg.question}
                 </div>
 
                 {msg.error ? (
@@ -307,38 +304,52 @@ export function AiQueryWindow() {
                   </div>
                 ) : (
                   <>
-                    <div className="flex items-start gap-2 rounded-xl bg-white border border-slate-200 p-3 text-slate-800 whitespace-pre-wrap leading-relaxed">
+                    <div className="flex items-start gap-2 rounded-xl bg-white border border-slate-200/80 p-3 text-slate-800 whitespace-pre-wrap leading-relaxed">
                       <Bot className="h-4 w-4 text-indigo-600 shrink-0 mt-0.5" />
                       <div className="min-w-0 flex-1">{msg.answer}</div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-slate-500">
-                      <div className="flex flex-wrap items-center gap-1">
-                        {msg.toolTraces && msg.toolTraces.length > 0 ? (
-                          msg.toolTraces.map((trace, i) => (
-                            <span
-                              key={`${trace.tool}-${i}`}
-                              className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-700 border border-indigo-200"
-                            >
-                              {trace.tool}(
-                              {Object.keys(trace.args).length > 0
-                                ? JSON.stringify(trace.args)
-                                : ""}
-                              )
+                    <details className="group text-[11px] text-slate-500">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-500 hover:text-slate-700">
+                        <span>
+                          {msg.toolTraces && msg.toolTraces.length > 0
+                            ? "Checked live records"
+                            : "Direct reply"}
+                          {msg.timestampMyt ? ` · ${msg.timestampMyt}` : ""}
+                        </span>
+                        <span className="inline-flex items-center gap-0.5 font-medium text-indigo-600">
+                          Source details
+                          <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
+                        </span>
+                      </summary>
+                      <div className="mt-2 space-y-1.5 rounded-lg border border-slate-200/80 bg-white p-2 text-[10px]">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {msg.toolTraces && msg.toolTraces.length > 0 ? (
+                            msg.toolTraces.map((trace, i) => (
+                              <span
+                                key={`${trace.tool}-${i}`}
+                                className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-700 border border-indigo-200"
+                              >
+                                {trace.tool}(
+                                {Object.keys(trace.args).length > 0
+                                  ? JSON.stringify(trace.args)
+                                  : ""}
+                                )
+                              </span>
+                            ))
+                          ) : (
+                            <span className="italic text-slate-500">
+                              No database lookup needed
                             </span>
-                          ))
-                        ) : (
-                          <span className="italic">
-                            No tools (out-of-scope / direct)
-                          </span>
+                          )}
+                        </div>
+                        {msg.model && (
+                          <div className="font-mono text-[10px] text-slate-400">
+                            Model: {msg.model}
+                          </div>
                         )}
                       </div>
-                      {msg.model && (
-                        <span className="font-mono text-[10px]">
-                          {msg.model} · {msg.timestampMyt}
-                        </span>
-                      )}
-                    </div>
+                    </details>
                   </>
                 )}
               </div>

@@ -11,6 +11,25 @@ interface AuditLogModalProps {
   onClose: () => void;
 }
 
+const ACTION_LABELS: Record<string, string> = {
+  ORDER_CREATED: "Order Created",
+  ORDER_ASSIGNED: "Technician Assigned",
+  ORDER_REASSIGNED: "Technician Reassigned",
+  ORDER_RESCHEDULED: "Appointment Rescheduled",
+  STATUS_CHANGED: "Status Updated",
+  JOB_COMPLETED: "Job Completed",
+  MANAGER_NOTIFIED: "Manager Notified",
+};
+
+function formatActionLabel(action: string): string {
+  if (ACTION_LABELS[action]) return ACTION_LABELS[action];
+  return action
+    .toLowerCase()
+    .split("_")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
 export function AuditLogModal({ orderId, onClose }: AuditLogModalProps) {
   const [order, setOrder] = useState<Order | null>(null);
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -29,7 +48,7 @@ export function AuditLogModal({ orderId, onClose }: AuditLogModalProps) {
           setLogs(data.audit_logs ?? []);
         }
       })
-      .catch(() => setError("Failed to load order audit history."))
+      .catch(() => setError("Couldn't load order history."))
       .finally(() => setLoading(false));
   }, [orderId]);
 
@@ -41,7 +60,7 @@ export function AuditLogModal({ orderId, onClose }: AuditLogModalProps) {
             <FileText className="h-5 w-5 text-sky-600 shrink-0" />
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Order Details &amp; Audit Trail
+                Order History
               </h2>
               {order && (
                 <p className="font-mono text-xs text-slate-500">
@@ -112,7 +131,7 @@ export function AuditLogModal({ orderId, onClose }: AuditLogModalProps) {
               <div>
                 <h3 className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <Clock className="h-3.5 w-3.5" />
-                  Audit Timeline ({logs.length})
+                  Activity Log ({logs.length})
                 </h3>
                 <ol className="relative border-l border-slate-200 ml-2 space-y-4">
                   {logs.map((log) => {
@@ -133,7 +152,7 @@ export function AuditLogModal({ orderId, onClose }: AuditLogModalProps) {
                         <span className="absolute -left-1.5 mt-1.5 h-3 w-3 rounded-full border-2 border-white bg-sky-500" />
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-medium text-slate-900">
-                            {log.action.replace(/_/g, " ")}
+                            {formatActionLabel(log.action)}
                             {log.from_status &&
                             log.to_status &&
                             log.from_status !== log.to_status
