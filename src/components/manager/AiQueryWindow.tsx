@@ -1,15 +1,18 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Bot,
+  CheckCircle2,
   ChevronDown,
+  Loader2,
   Maximize2,
   Minimize2,
   PanelRight,
   Send,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import { useRole } from "@/components/RoleProvider";
@@ -23,18 +26,24 @@ const SAMPLE_PROMPTS = [
   "What is the weather in Kuala Lumpur?",
 ];
 
+const LOADING_STEPS = [
+  "Understanding your question...",
+  "Checking live service records...",
+  "Preparing your answer...",
+];
+
 interface ToolTrace {
   tool: string;
   args: Record<string, unknown>;
 }
 
-interface QueryMessage {
+interface ChatTurn {
   id: string;
   question: string;
+  askedAt: string;
+  pending?: boolean;
   answer?: string;
-  toolsUsed?: string[];
   toolTraces?: ToolTrace[];
-  model?: string;
   timestampMyt?: string;
   error?: string;
   isRateLimited?: boolean;
@@ -42,20 +51,123 @@ interface QueryMessage {
 
 type WindowMode = "minimized" | "popup" | "sidebar";
 
+function formatTimeRangeLabel(raw: unknown): string {
+  switch (String(raw ?? "")) {
+    case "today":
+      return "Today";
+    case "this_week":
+      return "This week";
+    case "last_week":
+      return "Last week";
+    case "all_time":
+      return "All time";
+    default:
+      return String(raw ?? "");
+  }
+}
+
+function formatFlagTypeLabel(raw: unknown): string {
+  switch (String(raw ?? "")) {
+    case "HIGH_EXTRA_CHARGES":
+      return "High Extra Charges";
+    case "MISSING_PHOTOS":
+      return "Missing Photos";
+    case "all":
+    case "":
+      return "All flags";
+    default:
+      return String(raw);
+  }
+}
+
+function describeToolStep(trace: ToolTrace): string {
+  const args = trace.args ?? {};
+  switch (trace.tool) {
+    case "get_technician_completed_jobs": {
+      const tech = args.technician_name
+        ? String(args.technician_name)
+        : "technician";
+      const range = formatTimeRangeLabel(args.time_range);
+      return range
+        ? `Checked completed jobs for ${tech} (${range})`
+        : `Checked completed jobs for ${tech}`;
+    }
+    case "get_technician_leaderboard": {
+      const range = formatTimeRangeLabel(args.time_range);
+      return range
+        ? `Compared technician performance & revenue (${range})`
+        : "Compared technician performance & revenue";
+    }
+    case "get_daily_summary": {
+      const dateStr = args.date_myt ? String(args.date_myt) : "Today";
+      return `Reviewed daily job summary (${dateStr})`;
+    }
+    case "get_flagged_orders": {
+      const flag = formatFlagTypeLabel(args.flag_type);
+      return `Scanned flagged orders (${flag})`;
+    }
+    case "get_orders_by_status": {
+      const status = args.status ? String(args.status) : "matching";
+      const postponed = args.postponed_only ? " · postponed only" : "";
+      return `Filtered service orders by status (${status}${postponed})`;
+    }
+    default:
+      return "Checked live operations records";
+  }
+}
+
+function getLocalClockTime(): string {
+  return new Intl.DateTimeFormat("en-MY", {
+    timeZone: "Asia/Kuala_Lumpur",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).format(new Date());
+}
+
 export function AiQueryWindow() {
   const { role, setRole, getActorHeaders } = useRole();
   const [mode, setMode] = useState<WindowMode>("minimized");
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [messages, setMessages] = useState<QueryMessage[]>([]);
+  const [loadingStepIdx, setLoadingStepIdx] = useState(0);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [messages, setMessages] = useState<ChatTurn[]>([]);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!loading) {
+      setLoadingStepIdx(0);
+      return;
+    }
+    const interval = window.setInterval(() => {
+      setLoadingStepIdx((prev) =>
+        prev < LOADING_STEPS.length - 1 ? prev + 1 : prev
+      );
+    }, 1400);
+    return () => window.clearInterval(interval);
+  }, [loading]);
+
+  useEffect(() => {
+    if (mode !== "minimized") {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, mode, loading]);
 
   async function submitQuestion(rawQuestion: string) {
     const question = rawQuestion.trim();
     if (!question || loading) return;
 
     const msgId = `${Date.now()}`;
+    const askedAt = getLocalClockTime();
     setInput("");
+    setShowSuggestions(false);
     setLoading(true);
+
+    setMessages((prev) => [
+      ...prev,
+      { id: msgId, question, askedAt, pending: true },
+    ]);
 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
@@ -85,61 +197,72 @@ export function AiQueryWindow() {
       }
 
       if (res.status === 429) {
-        setMessages((prev) => [
-          {
-            id: msgId,
-            question,
-            error: String(
-              data.error ||
-                "Too many questions at once. Please wait a few seconds and try again."
-            ),
-            isRateLimited: true,
-          },
-          ...prev,
-        ]);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === msgId
+              ? {
+                  ...m,
+                  pending: false,
+                  error: String(
+                    data.error ||
+                      "Too many questions at once. Please wait a few seconds and try again."
+                  ),
+                  isRateLimited: true,
+                }
+              : m
+          )
+        );
         return;
       }
 
       if (!res.ok) {
-        setMessages((prev) => [
-          {
-            id: msgId,
-            question,
-            error: String(
-              data.error || "Couldn't answer that right now. Please try again."
-            ),
-          },
-          ...prev,
-        ]);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === msgId
+              ? {
+                  ...m,
+                  pending: false,
+                  error: String(
+                    data.error ||
+                      "Couldn't answer that right now. Please try again."
+                  ),
+                }
+              : m
+          )
+        );
         return;
       }
 
-      setMessages((prev) => [
-        {
-          id: msgId,
-          question,
-          answer: String(data.answer ?? ""),
-          toolsUsed: (data.tools_used as string[]) ?? [],
-          toolTraces: (data.tool_traces as ToolTrace[]) ?? [],
-          model: data.model ? String(data.model) : undefined,
-          timestampMyt: data.timestamp_myt
-            ? String(data.timestamp_myt)
-            : undefined,
-        },
-        ...prev,
-      ]);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                pending: false,
+                answer: String(data.answer ?? ""),
+                toolTraces: (data.tool_traces as ToolTrace[]) ?? [],
+                timestampMyt: data.timestamp_myt
+                  ? String(data.timestamp_myt)
+                  : undefined,
+              }
+            : m
+        )
+      );
     } catch (err) {
       const isAbort = err instanceof DOMException && err.name === "AbortError";
-      setMessages((prev) => [
-        {
-          id: msgId,
-          question,
-          error: isAbort
-            ? "The request took too long. Please try again."
-            : "Couldn't reach the assistant. Please check your connection and try again.",
-        },
-        ...prev,
-      ]);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                pending: false,
+                error: isAbort
+                  ? "The request took too long. Please try again."
+                  : "Couldn't reach the assistant. Please check your connection and try again.",
+              }
+            : m
+        )
+      );
     } finally {
       window.clearTimeout(timeoutId);
       setLoading(false);
@@ -170,7 +293,7 @@ export function AiQueryWindow() {
 
   const containerClasses = isSidebar
     ? "fixed inset-y-0 right-0 z-50 flex w-full sm:w-[460px] lg:w-[520px] flex-col border-l border-slate-200 bg-white shadow-2xl"
-    : "fixed bottom-4 right-4 z-50 flex w-[calc(100vw-2rem)] sm:w-[420px] h-[580px] max-h-[82vh] flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden";
+    : "fixed bottom-4 right-4 z-50 flex w-[calc(100vw-2rem)] sm:w-[430px] h-[600px] max-h-[84vh] flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden";
 
   return (
     <aside aria-label="AI Ops Assistant" className={containerClasses}>
@@ -191,6 +314,17 @@ export function AiQueryWindow() {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {messages.length > 0 && !loading && (
+            <button
+              type="button"
+              onClick={() => setMessages([])}
+              title="Clear chat history"
+              aria-label="Clear chat history"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setMode(isSidebar ? "popup" : "sidebar")}
@@ -224,8 +358,8 @@ export function AiQueryWindow() {
         </div>
       </div>
 
-      {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      {/* Scrollable Chat Thread */}
+      <div className="flex-1 overflow-y-auto bg-slate-50/50 p-4 space-y-4">
         {role === "Technician" && (
           <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
             <div className="flex items-center gap-2">
@@ -245,118 +379,190 @@ export function AiQueryWindow() {
           </div>
         )}
 
-        {/* Clickable Sample Prompt Chips */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            <span>Quick Questions</span>
-            {!isSidebar && (
-              <button
-                type="button"
-                onClick={() => setMode("sidebar")}
-                className="inline-flex items-center gap-1 normal-case font-medium text-indigo-600 hover:underline"
-              >
-                <Maximize2 className="h-3 w-3" />
-                Expand
-              </button>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {SAMPLE_PROMPTS.map((prompt) => (
-              <button
-                key={prompt}
-                type="button"
-                disabled={loading}
-                onClick={() => submitQuestion(prompt)}
-                className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-left text-[11px] font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800 disabled:opacity-50"
-              >
-                {prompt}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Results Feed */}
         {messages.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-5 text-center text-xs text-slate-500">
-            Pick a question above or ask about jobs, team stats, or flagged
-            orders.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {messages.map((msg) => (
-              <div
-                key={msg.id}
-                className="rounded-xl border border-slate-200/90 bg-slate-50/70 p-3.5 space-y-2 text-xs"
-              >
-                <div className="font-semibold text-slate-900">
-                  {msg.question}
-                </div>
+          <div className="space-y-4 py-2">
+            <div className="flex items-start gap-2.5">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 mt-0.5">
+                <Bot className="h-4 w-4" />
+              </div>
+              <div className="rounded-2xl rounded-tl-sm border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs text-slate-700 leading-relaxed shadow-xs">
+                Hi! Ask me about completed jobs, technician performance, revenue,
+                or flagged orders.
+              </div>
+            </div>
 
-                {msg.error ? (
-                  <div
-                    className={`rounded-lg border px-3 py-2 text-xs ${
-                      msg.isRateLimited
-                        ? "border-amber-200 bg-amber-50 text-amber-900"
-                        : "border-rose-200 bg-rose-50 text-rose-700"
-                    }`}
+            <div className="space-y-2 pl-9">
+              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                <span>Quick Questions</span>
+                {!isSidebar && (
+                  <button
+                    type="button"
+                    onClick={() => setMode("sidebar")}
+                    className="inline-flex items-center gap-1 normal-case font-medium text-indigo-600 hover:underline"
                   >
-                    {msg.error}
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex items-start gap-2 rounded-xl bg-white border border-slate-200/80 p-3 text-slate-800 whitespace-pre-wrap leading-relaxed">
-                      <Bot className="h-4 w-4 text-indigo-600 shrink-0 mt-0.5" />
-                      <div className="min-w-0 flex-1">{msg.answer}</div>
-                    </div>
-
-                    <details className="group text-[11px] text-slate-500">
-                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-500 hover:text-slate-700">
-                        <span>
-                          {msg.toolTraces && msg.toolTraces.length > 0
-                            ? "Checked live records"
-                            : "Direct reply"}
-                          {msg.timestampMyt ? ` · ${msg.timestampMyt}` : ""}
-                        </span>
-                        <span className="inline-flex items-center gap-0.5 font-medium text-indigo-600">
-                          Source details
-                          <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
-                        </span>
-                      </summary>
-                      <div className="mt-2 space-y-1.5 rounded-lg border border-slate-200/80 bg-white p-2 text-[10px]">
-                        <div className="flex flex-wrap items-center gap-1">
-                          {msg.toolTraces && msg.toolTraces.length > 0 ? (
-                            msg.toolTraces.map((trace, i) => (
-                              <span
-                                key={`${trace.tool}-${i}`}
-                                className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-700 border border-indigo-200"
-                              >
-                                {trace.tool}(
-                                {Object.keys(trace.args).length > 0
-                                  ? JSON.stringify(trace.args)
-                                  : ""}
-                                )
-                              </span>
-                            ))
-                          ) : (
-                            <span className="italic text-slate-500">
-                              No database lookup needed
-                            </span>
-                          )}
-                        </div>
-                        {msg.model && (
-                          <div className="font-mono text-[10px] text-slate-400">
-                            Model: {msg.model}
-                          </div>
-                        )}
-                      </div>
-                    </details>
-                  </>
+                    <Maximize2 className="h-3 w-3" />
+                    Expand
+                  </button>
                 )}
               </div>
-            ))}
+              <div className="flex flex-wrap gap-1.5">
+                {SAMPLE_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => submitQuestion(prompt)}
+                    className="rounded-full border border-slate-200 bg-white px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800 disabled:opacity-50"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {messages.map((turn) => {
+              const steps = (turn.toolTraces ?? []).map(describeToolStep);
+
+              return (
+                <div key={turn.id} className="space-y-2.5">
+                  {/* User Bubble (Right) */}
+                  <div className="flex flex-col items-end">
+                    <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-indigo-600 px-3.5 py-2.5 text-xs text-white leading-relaxed shadow-xs">
+                      {turn.question}
+                    </div>
+                    <span className="mt-1 pr-1 text-[10px] text-slate-400">
+                      You · {turn.askedAt}
+                    </span>
+                  </div>
+
+                  {/* AI Reply Bubble (Left) */}
+                  <div className="flex items-start gap-2.5">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 mt-0.5">
+                      <Bot className="h-4 w-4" />
+                    </div>
+
+                    <div className="min-w-0 flex-1 max-w-[88%] space-y-1.5">
+                      {turn.pending ? (
+                        <div className="inline-flex items-center gap-2 rounded-2xl rounded-tl-sm border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs text-slate-600 shadow-xs">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 shrink-0" />
+                          <span>{LOADING_STEPS[loadingStepIdx]}</span>
+                        </div>
+                      ) : turn.error ? (
+                        <div
+                          className={`rounded-2xl rounded-tl-sm border px-3.5 py-2.5 text-xs ${
+                            turn.isRateLimited
+                              ? "border-amber-200 bg-amber-50 text-amber-900"
+                              : "border-rose-200 bg-rose-50 text-rose-700"
+                          }`}
+                        >
+                          {turn.error}
+                        </div>
+                      ) : (
+                        <div className="rounded-2xl rounded-tl-sm border border-slate-200/80 bg-white px-3.5 py-3 text-xs text-slate-800 shadow-xs space-y-2.5">
+                          <div className="whitespace-pre-wrap leading-relaxed">
+                            {turn.answer}
+                          </div>
+
+                          {/* Plain-English Process Timeline */}
+                          <details className="group border-t border-slate-100 pt-2 text-[11px] text-slate-500">
+                            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[11px] text-slate-500 hover:text-slate-700">
+                              <span className="inline-flex items-center gap-1.5">
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                {steps.length > 0
+                                  ? `Checked ${steps.length} live source${
+                                      steps.length === 1 ? "" : "s"
+                                    }`
+                                  : "Direct reply"}
+                              </span>
+                              <span className="inline-flex items-center gap-0.5 font-medium text-indigo-600">
+                                View steps
+                                <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
+                              </span>
+                            </summary>
+
+                            <ol className="mt-2 space-y-1.5 rounded-lg bg-slate-50 p-2.5 text-[11px] text-slate-600">
+                              {steps.length > 0 ? (
+                                <>
+                                  {steps.map((stepText, idx) => (
+                                    <li
+                                      key={`${turn.id}-step-${idx}`}
+                                      className="flex items-start gap-1.5"
+                                    >
+                                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                                      <span>{stepText}</span>
+                                    </li>
+                                  ))}
+                                  <li className="flex items-start gap-1.5">
+                                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                                    <span>
+                                      Verified figures in Malaysia time (MYT) and
+                                      summarized results
+                                    </span>
+                                  </li>
+                                </>
+                              ) : (
+                                <li className="flex items-start gap-1.5">
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                  <span>
+                                    Checked request scope — no database lookup
+                                    needed
+                                  </span>
+                                </li>
+                              )}
+                            </ol>
+                          </details>
+                        </div>
+                      )}
+
+                      {!turn.pending && turn.timestampMyt && (
+                        <div className="pl-1 text-[10px] text-slate-400">
+                          AI Ops · {turn.timestampMyt}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            <div ref={messagesEndRef} />
           </div>
         )}
       </div>
+
+      {/* Collapsible Quick Questions Drawer (when chat has messages) */}
+      {messages.length > 0 && (
+        <div className="border-t border-slate-100 bg-white px-3 py-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowSuggestions((v) => !v)}
+            className="flex w-full items-center justify-between text-[11px] font-medium text-slate-500 hover:text-indigo-600"
+          >
+            <span>Quick questions</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${
+                showSuggestions ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+          {showSuggestions && (
+            <div className="mt-2 pb-1 flex flex-wrap gap-1.5">
+              {SAMPLE_PROMPTS.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => submitQuestion(prompt)}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-left text-[11px] font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800 disabled:opacity-50"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Input Footer */}
       <form

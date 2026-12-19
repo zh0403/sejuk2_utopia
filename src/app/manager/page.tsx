@@ -347,7 +347,7 @@ export default function ManagerPortalPage() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-48">
+              <div className="relative w-60">
                 <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
                 <input
                   type="text"
@@ -413,16 +413,18 @@ export default function ManagerPortalPage() {
             displayedOrders.map((order) => {
               const flags = order.supervisor_flags ?? [];
               const attachments = order.attachments ?? [];
+              const hasMissingPhotoFlag = flags.some(
+                (f) => f.code === "MISSING_PHOTOS"
+              );
 
               return (
                 <div
                   key={order.id}
-                  className={`p-5 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between ${
-                    flags.length > 0 ? "bg-rose-50/20" : "bg-white"
-                  }`}
+                  className="px-5 py-4 space-y-3 bg-white transition-colors hover:bg-slate-50/50"
                 >
-                  <div className="space-y-2 flex-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
+                  {/* Row Header: Order ID + Badges (Left) | Actions (Right) */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="font-mono text-sm font-bold text-slate-900">
                         {order.order_no}
                       </span>
@@ -432,122 +434,188 @@ export default function ManagerPortalPage() {
                       ))}
                     </div>
 
-                    <div className="text-xs text-slate-600">
-                      <strong>{order.customer_name}</strong> ·{" "}
-                      {order.service_type} · Tech:{" "}
-                      <strong>{order.technician?.name ?? "Unassigned"}</strong>{" "}
-                      {order.completed_at
-                        ? `· Completed ${formatMytDateTime(order.completed_at)}`
-                        : order.scheduled_for
-                        ? `· Scheduled ${formatMytDateTime(order.scheduled_for)}`
-                        : ""}
-                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setInspectOrderId(order.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        History
+                      </button>
 
-                    {order.completion && (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-                        <div>
-                          <span className="text-slate-500">Quoted:</span>{" "}
-                          <strong className="text-slate-900">
-                            RM {order.quoted_price.toFixed(2)}
-                          </strong>
-                        </div>
-                        <div>
-                          <span className="text-slate-500">Extra:</span>{" "}
-                          <strong className="text-slate-900">
-                            RM {order.completion.extra_charges.toFixed(2)}
-                          </strong>
-                        </div>
-                        <div>
-                          <span className="text-slate-500">Final:</span>{" "}
-                          <strong className="text-sky-800">
-                            RM {order.completion.final_amount.toFixed(2)}
-                          </strong>{" "}
-                          {order.completion.payment_received
-                            ? `(${order.completion.payment_method ?? "Paid"})`
-                            : "(Unpaid)"}
-                        </div>
-                        <div className="sm:col-span-3 text-slate-700">
-                          <strong>Work Done:</strong> {order.completion.work_done}
-                        </div>
-                        {order.completion.remarks && (
-                          <div className="sm:col-span-3 text-slate-600">
-                            <strong>Remarks:</strong> {order.completion.remarks}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                      {order.status === "Job Done" && (
+                        <button
+                          type="button"
+                          disabled={busyOrderId === order.id}
+                          onClick={() => handleTransition(order.id, "Reviewed")}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-teal-700 disabled:opacity-60"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {busyOrderId === order.id ? "Saving..." : "Mark Reviewed"}
+                        </button>
+                      )}
 
-                    {flags.length > 0 && (
-                      <div className="flex flex-col gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                        {flags.map((f) => (
-                          <div key={f.code} className="flex items-center gap-1.5">
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                            <span>{f.message}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Attachments */}
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="inline-flex items-center gap-1 text-slate-500">
-                        <Paperclip className="h-3.5 w-3.5 shrink-0" />
-                        {attachments.length} attachment(s):
-                      </span>
-                      {attachments.length === 0 ? (
-                        <span className="font-medium text-amber-700">
-                          None uploaded
-                        </span>
-                      ) : (
-                        attachments.map((att) => (
-                          <a
-                            key={att.id}
-                            href={att.public_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:bg-sky-50"
-                          >
-                            {att.file_name}
-                          </a>
-                        ))
+                      {order.status === "Reviewed" && (
+                        <button
+                          type="button"
+                          disabled={busyOrderId === order.id}
+                          onClick={() => handleTransition(order.id, "Closed")}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                          {busyOrderId === order.id ? "Closing..." : "Close Order"}
+                        </button>
                       )}
                     </div>
                   </div>
 
-                  {/* Review Actions */}
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setInspectOrderId(order.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  {/* Full-Width 2-Column Body */}
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-start">
+                    {/* Left: Customer, Work Summary, Flags, Attachments */}
+                    <div
+                      className={`space-y-2 min-w-0 ${
+                        order.completion ? "lg:col-span-8" : "lg:col-span-9"
+                      }`}
                     >
-                      <Eye className="h-3.5 w-3.5" />
-                      History
-                    </button>
+                      <div className="text-xs text-slate-600">
+                        <strong className="text-slate-900">
+                          {order.customer_name}
+                        </strong>{" "}
+                        · {order.service_type} · Tech:{" "}
+                        <strong className="text-slate-800">
+                          {order.technician?.name ?? "Unassigned"}
+                        </strong>{" "}
+                        {order.completed_at
+                          ? `· Completed ${formatMytDateTime(order.completed_at)}`
+                          : order.scheduled_for
+                          ? `· Scheduled ${formatMytDateTime(order.scheduled_for)}`
+                          : ""}
+                      </div>
 
-                    {order.status === "Job Done" && (
-                      <button
-                        type="button"
-                        disabled={busyOrderId === order.id}
-                        onClick={() => handleTransition(order.id, "Reviewed")}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-teal-700 disabled:opacity-60"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        {busyOrderId === order.id ? "Saving..." : "Mark Reviewed"}
-                      </button>
-                    )}
+                      {order.completion && (
+                        <div className="space-y-1 text-xs leading-relaxed">
+                          <div className="text-slate-800">
+                            <span className="font-medium text-slate-500">
+                              Work Done:
+                            </span>{" "}
+                            {order.completion.work_done}
+                          </div>
+                          {order.completion.remarks && (
+                            <div className="text-slate-600">
+                              <span className="font-medium text-slate-500">
+                                Remarks:
+                              </span>{" "}
+                              {order.completion.remarks}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
-                    {order.status === "Reviewed" && (
-                      <button
-                        type="button"
-                        disabled={busyOrderId === order.id}
-                        onClick={() => handleTransition(order.id, "Closed")}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
-                      >
-                        <Archive className="h-3.5 w-3.5" />
-                        {busyOrderId === order.id ? "Closing..." : "Close Order"}
-                      </button>
-                    )}
+                      {flags.length > 0 && (
+                        <div className="space-y-1.5">
+                          {flags.map((f) => {
+                            const isWarning = f.code === "MISSING_PHOTOS";
+                            return (
+                              <div
+                                key={f.code}
+                                className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs ${
+                                  isWarning
+                                    ? "border-amber-200 bg-amber-50/80 text-amber-900"
+                                    : "border-rose-200 bg-rose-50/80 text-rose-800"
+                                }`}
+                              >
+                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                <span>{f.message}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Attachments */}
+                      {(attachments.length > 0 || !hasMissingPhotoFlag) && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs pt-0.5">
+                          <span className="inline-flex items-center gap-1 text-slate-400">
+                            <Paperclip className="h-3.5 w-3.5 shrink-0" />
+                            {attachments.length > 0
+                              ? `${attachments.length} file${
+                                  attachments.length === 1 ? "" : "s"
+                                }:`
+                              : "No attachments"}
+                          </span>
+                          {attachments.map((att) => (
+                            <a
+                              key={att.id}
+                              href={att.public_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:border-sky-300 hover:bg-sky-50"
+                            >
+                              {att.file_name}
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Right: Aligned Pricing Summary */}
+                    <div
+                      className={`rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-2.5 text-xs tabular-nums ${
+                        order.completion ? "lg:col-span-4" : "lg:col-span-3"
+                      }`}
+                    >
+                      {order.completion ? (
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-slate-600">
+                            <span>Quoted</span>
+                            <span className="font-medium text-slate-900">
+                              RM {order.quoted_price.toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-slate-600">
+                            <span>Extra charges</span>
+                            <span
+                              className={`font-medium ${
+                                order.completion.extra_charges > 0
+                                  ? "text-amber-700"
+                                  : "text-slate-700"
+                              }`}
+                            >
+                              RM {order.completion.extra_charges.toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between border-t border-slate-200/80 pt-1.5 mt-1.5">
+                            <span className="font-semibold text-slate-800">
+                              Final
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-sky-800">
+                                RM {order.completion.final_amount.toFixed(2)}
+                              </span>
+                              <span
+                                className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                                  order.completion.payment_received
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-slate-200/80 text-slate-600"
+                                }`}
+                              >
+                                {order.completion.payment_received
+                                  ? order.completion.payment_method ?? "Paid"
+                                  : "Unpaid"}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between text-slate-600">
+                          <span>Quoted</span>
+                          <span className="font-semibold text-slate-900">
+                            RM {order.quoted_price.toFixed(2)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
