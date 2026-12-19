@@ -413,9 +413,6 @@ export default function ManagerPortalPage() {
             displayedOrders.map((order) => {
               const flags = order.supervisor_flags ?? [];
               const attachments = order.attachments ?? [];
-              const hasMissingPhotoFlag = flags.some(
-                (f) => f.code === "MISSING_PHOTOS"
-              );
 
               return (
                 <div
@@ -473,44 +470,36 @@ export default function ManagerPortalPage() {
                   {/* Full-Width 2-Column Body */}
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-start">
                     {/* Left: Customer, Work Summary, Flags, Attachments */}
-                    <div
-                      className={`space-y-2 min-w-0 ${
-                        order.completion ? "lg:col-span-8" : "lg:col-span-9"
-                      }`}
-                    >
+                    <div className="space-y-2 min-w-0 lg:col-span-8">
                       <div className="text-xs text-slate-600">
                         <strong className="text-slate-900">
-                          {order.customer_name}
+                          {order.customer_name || "-"}
                         </strong>{" "}
-                        · {order.service_type} · Tech:{" "}
+                        · {order.service_type || "-"} · Tech:{" "}
                         <strong className="text-slate-800">
-                          {order.technician?.name ?? "Unassigned"}
+                          {order.technician?.name || "-"}
                         </strong>{" "}
                         {order.completed_at
                           ? `· Completed ${formatMytDateTime(order.completed_at)}`
                           : order.scheduled_for
                           ? `· Scheduled ${formatMytDateTime(order.scheduled_for)}`
-                          : ""}
+                          : "· -"}
                       </div>
 
-                      {order.completion && (
-                        <div className="space-y-1 text-xs leading-relaxed">
-                          <div className="text-slate-800">
-                            <span className="font-medium text-slate-500">
-                              Work Done:
-                            </span>{" "}
-                            {order.completion.work_done}
-                          </div>
-                          {order.completion.remarks && (
-                            <div className="text-slate-600">
-                              <span className="font-medium text-slate-500">
-                                Remarks:
-                              </span>{" "}
-                              {order.completion.remarks}
-                            </div>
-                          )}
+                      <div className="space-y-1 text-xs leading-relaxed">
+                        <div className="text-slate-800">
+                          <span className="font-medium text-slate-500">
+                            Work Done:
+                          </span>{" "}
+                          {order.completion?.work_done?.trim() || "-"}
                         </div>
-                      )}
+                        <div className="text-slate-600">
+                          <span className="font-medium text-slate-500">
+                            Remarks:
+                          </span>{" "}
+                          {order.completion?.remarks?.trim() || "-"}
+                        </div>
+                      </div>
 
                       {flags.length > 0 && (
                         <div className="space-y-1.5">
@@ -534,17 +523,15 @@ export default function ManagerPortalPage() {
                       )}
 
                       {/* Attachments */}
-                      {(attachments.length > 0 || !hasMissingPhotoFlag) && (
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs pt-0.5">
-                          <span className="inline-flex items-center gap-1 text-slate-400">
-                            <Paperclip className="h-3.5 w-3.5 shrink-0" />
-                            {attachments.length > 0
-                              ? `${attachments.length} file${
-                                  attachments.length === 1 ? "" : "s"
-                                }:`
-                              : "No attachments"}
-                          </span>
-                          {attachments.map((att) => (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs pt-0.5">
+                        <span className="inline-flex items-center gap-1 text-slate-400">
+                          <Paperclip className="h-3.5 w-3.5 shrink-0" />
+                          Attachments:
+                        </span>
+                        {attachments.length === 0 ? (
+                          <span className="text-slate-400">-</span>
+                        ) : (
+                          attachments.map((att) => (
                             <a
                               key={att.id}
                               href={att.public_url}
@@ -554,41 +541,40 @@ export default function ManagerPortalPage() {
                             >
                               {att.file_name}
                             </a>
-                          ))}
-                        </div>
-                      )}
+                          ))
+                        )}
+                      </div>
                     </div>
 
                     {/* Right: Aligned Pricing Summary */}
-                    <div
-                      className={`rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-2.5 text-xs tabular-nums ${
-                        order.completion ? "lg:col-span-4" : "lg:col-span-3"
-                      }`}
-                    >
-                      {order.completion ? (
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between text-slate-600">
-                            <span>Quoted</span>
-                            <span className="font-medium text-slate-900">
-                              RM {order.quoted_price.toFixed(2)}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between text-slate-600">
-                            <span>Extra charges</span>
-                            <span
-                              className={`font-medium ${
-                                order.completion.extra_charges > 0
-                                  ? "text-amber-700"
-                                  : "text-slate-700"
-                              }`}
-                            >
-                              RM {order.completion.extra_charges.toFixed(2)}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between border-t border-slate-200/80 pt-1.5 mt-1.5">
-                            <span className="font-semibold text-slate-800">
-                              Final
-                            </span>
+                    <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-2.5 text-xs tabular-nums lg:col-span-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-slate-600">
+                          <span>Quoted</span>
+                          <span className="font-medium text-slate-900">
+                            RM {order.quoted_price.toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-slate-600">
+                          <span>Extra charges</span>
+                          <span
+                            className={`font-medium ${
+                              order.completion &&
+                              order.completion.extra_charges > 0
+                                ? "text-amber-700"
+                                : "text-slate-700"
+                            }`}
+                          >
+                            {order.completion
+                              ? `RM ${order.completion.extra_charges.toFixed(2)}`
+                              : "-"}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between border-t border-slate-200/80 pt-1.5 mt-1.5">
+                          <span className="font-semibold text-slate-800">
+                            Final
+                          </span>
+                          {order.completion ? (
                             <div className="flex items-center gap-1.5">
                               <span className="font-bold text-sky-800">
                                 RM {order.completion.final_amount.toFixed(2)}
@@ -605,16 +591,11 @@ export default function ManagerPortalPage() {
                                   : "Unpaid"}
                               </span>
                             </div>
-                          </div>
+                          ) : (
+                            <span className="font-medium text-slate-400">-</span>
+                          )}
                         </div>
-                      ) : (
-                        <div className="flex items-center justify-between text-slate-600">
-                          <span>Quoted</span>
-                          <span className="font-semibold text-slate-900">
-                            RM {order.quoted_price.toFixed(2)}
-                          </span>
-                        </div>
-                      )}
+                      </div>
                     </div>
                   </div>
                 </div>
