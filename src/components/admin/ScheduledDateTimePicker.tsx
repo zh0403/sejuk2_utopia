@@ -8,6 +8,7 @@ import {
   Clock,
   Minus,
   Plus,
+  RotateCcw,
   X,
 } from "lucide-react";
 
@@ -19,6 +20,27 @@ interface ScheduledDateTimePickerProps {
   timeLabel?: string;
   accentColor?: "sky" | "orange";
 }
+
+interface PreferredTimeSlot {
+  h24: number;
+  m: number;
+}
+
+const MAX_PREFERRED_SLOTS = 5;
+const PREFERRED_SLOTS_STORAGE_KEY = "sejuk2_preferred_time_slots_v1";
+
+const DEFAULT_PREFERRED_SLOTS: PreferredTimeSlot[] = [
+  { h24: 9, m: 0 },
+  { h24: 14, m: 0 },
+  { h24: 17, m: 0 },
+];
+
+const CALENDAR_SHORTCUTS = [
+  { label: "Today", daysOffset: 0 },
+  { label: "+1 day", daysOffset: 1 },
+  { label: "+3 days", daysOffset: 3 },
+  { label: "+1 week", daysOffset: 7 },
+];
 
 const MONTH_NAMES = [
   "January",
@@ -54,6 +76,71 @@ const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
+}
+
+function formatSlotLabel(slot: PreferredTimeSlot): string {
+  const h12 = slot.h24 % 12 === 0 ? 12 : slot.h24 % 12;
+  const p = slot.h24 >= 12 ? "PM" : "AM";
+  return slot.m === 0 ? `${h12} ${p}` : `${h12}:${pad2(slot.m)} ${p}`;
+}
+
+function sortAndDedupeSlots(slots: PreferredTimeSlot[]): PreferredTimeSlot[] {
+  const seen = new Set<string>();
+  const valid: PreferredTimeSlot[] = [];
+  for (const s of slots) {
+    if (
+      typeof s.h24 === "number" &&
+      typeof s.m === "number" &&
+      Number.isInteger(s.h24) &&
+      Number.isInteger(s.m) &&
+      s.h24 >= 0 &&
+      s.h24 <= 23 &&
+      s.m >= 0 &&
+      s.m <= 59
+    ) {
+      const key = `${s.h24}:${s.m}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        valid.push({ h24: s.h24, m: s.m });
+      }
+    }
+  }
+  valid.sort((a, b) => a.h24 * 60 + a.m - (b.h24 * 60 + b.m));
+  return valid.slice(0, MAX_PREFERRED_SLOTS);
+}
+
+function loadPreferredSlots(): PreferredTimeSlot[] {
+  if (typeof window === "undefined") return DEFAULT_PREFERRED_SLOTS;
+  try {
+    const raw = window.localStorage.getItem(PREFERRED_SLOTS_STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFERRED_SLOTS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_PREFERRED_SLOTS;
+    return sortAndDedupeSlots(parsed);
+  } catch {
+    return DEFAULT_PREFERRED_SLOTS;
+  }
+}
+
+function savePreferredSlots(slots: PreferredTimeSlot[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      PREFERRED_SLOTS_STORAGE_KEY,
+      JSON.stringify(slots)
+    );
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+function slotsMatchDefault(slots: PreferredTimeSlot[]): boolean {
+  if (slots.length !== DEFAULT_PREFERRED_SLOTS.length) return false;
+  return slots.every(
+    (s, idx) =>
+      s.h24 === DEFAULT_PREFERRED_SLOTS[idx].h24 &&
+      s.m === DEFAULT_PREFERRED_SLOTS[idx].m
+  );
 }
 
 function getMytTodayParts(): { year: number; month: number; day: number } {
@@ -113,6 +200,9 @@ export function ScheduledDateTimePicker({
   const [viewYear, setViewYear] = useState(parsed.year);
   const [viewMonth, setViewMonth] = useState(parsed.month);
   const [clockMode, setClockMode] = useState<"hour" | "minute">("hour");
+  const [preferredSlots, setPreferredSlots] = useState<PreferredTimeSlot[]>(
+    DEFAULT_PREFERRED_SLOTS
+  );
 
   const isOrange = accentColor === "orange";
   const accentBg = isOrange ? "bg-orange-600" : "bg-sky-600";
@@ -128,6 +218,12 @@ export function ScheduledDateTimePicker({
   const formattedDate = `${pad2(parsed.day)} ${SHORT_MONTHS[parsed.month]} ${parsed.year}`;
   const formattedTime = `${pad2(hour12)}:${pad2(parsed.minute)} ${period}`;
 
+  const currentSlotExists = preferredSlots.some(
+    (s) => s.h24 === parsed.hour24 && s.m === parsed.minute
+  );
+  const canAddCurrentSlot =
+    preferredSlots.length < MAX_PREFERRED_SLOTS && !currentSlotExists;
+
   function openDateModal() {
     setViewYear(parsed.year);
     setViewMonth(parsed.month);
@@ -136,6 +232,7 @@ export function ScheduledDateTimePicker({
 
   function openTimeModal() {
     setClockMode("hour");
+    setPreferredSlots(loadPreferredSlots());
     setOpenPicker("time");
   }
 
@@ -157,7 +254,9 @@ export function ScheduledDateTimePicker({
   }
 
   function selectTodayOffset(daysOffset: number) {
-    const base = new Date(Date.UTC(today.year, today.month, today.day + daysOffset));
+    const base = new Date(
+      Date.UTC(today.year, today.month, today.day + daysOffset)
+    );
     const year = base.getUTCFullYear();
     const month = base.getUTCMonth();
     const day = base.getUTCDate();
@@ -200,6 +299,29 @@ export function ScheduledDateTimePicker({
     updateParts({ minute: next });
   }
 
+  function handleAddCurrentSlot() {
+    if (!canAddCurrentSlot) return;
+    const next = sortAndDedupeSlots([
+      ...preferredSlots,
+      { h24: parsed.hour24, m: parsed.minute },
+    ]);
+    setPreferredSlots(next);
+    savePreferredSlots(next);
+  }
+
+  function handleRemoveSlot(target: PreferredTimeSlot) {
+    const next = preferredSlots.filter(
+      (s) => !(s.h24 === target.h24 && s.m === target.m)
+    );
+    setPreferredSlots(next);
+    savePreferredSlots(next);
+  }
+
+  function handleResetSlots() {
+    setPreferredSlots(DEFAULT_PREFERRED_SLOTS);
+    savePreferredSlots(DEFAULT_PREFERRED_SLOTS);
+  }
+
   // Build calendar grid cells
   const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
@@ -208,11 +330,9 @@ export function ScheduledDateTimePicker({
     ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
   ];
 
-  // Clock dial geometry (240px container -> radius 94px for numbers)
+  // Clock dial geometry (240px container -> radius 92px for numbers)
   const clockHandAngle =
-    clockMode === "hour"
-      ? (hour12 % 12) * 30
-      : parsed.minute * 6;
+    clockMode === "hour" ? (hour12 % 12) * 30 : parsed.minute * 6;
 
   const dialItems =
     clockMode === "hour"
@@ -275,7 +395,9 @@ export function ScheduledDateTimePicker({
             className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className={`flex items-center justify-between px-5 py-4 ${accentSoftBg} border-b border-slate-100`}>
+            <div
+              className={`flex items-center justify-between px-5 py-4 ${accentSoftBg} border-b border-slate-100`}
+            >
               <div className="flex items-center gap-2">
                 <Calendar className={`h-5 w-5 ${accentText}`} />
                 <div>
@@ -362,31 +484,29 @@ export function ScheduledDateTimePicker({
                 })}
               </div>
 
-              {/* Quick Shortcuts */}
-              <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                <div className="flex items-center gap-2">
+              {/* Quick Date Shortcuts: Today, +1 day, +3 days, +1 week */}
+              <div className="space-y-3 border-t border-slate-100 pt-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CALENDAR_SHORTCUTS.map((sc) => (
+                    <button
+                      key={sc.label}
+                      type="button"
+                      onClick={() => selectTodayOffset(sc.daysOffset)}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      {sc.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex justify-end">
                   <button
                     type="button"
-                    onClick={() => selectTodayOffset(0)}
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    onClick={() => setOpenPicker(null)}
+                    className={`rounded-lg px-4 py-1.5 text-xs font-semibold text-white ${accentBg} ${accentBgHover}`}
                   >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => selectTodayOffset(1)}
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    Tomorrow
+                    Done
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setOpenPicker(null)}
-                  className={`rounded-lg px-4 py-1.5 text-xs font-semibold text-white ${accentBg} ${accentBgHover}`}
-                >
-                  Done
-                </button>
               </div>
             </div>
           </div>
@@ -404,7 +524,9 @@ export function ScheduledDateTimePicker({
             onClick={(e) => e.stopPropagation()}
           >
             {/* Digital Time Header */}
-            <div className={`px-5 py-4 ${accentSoftBg} border-b border-slate-100`}>
+            <div
+              className={`px-5 py-4 ${accentSoftBg} border-b border-slate-100`}
+            >
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
                   <Clock className={`h-4 w-4 ${accentText}`} />
@@ -546,33 +668,99 @@ export function ScheduledDateTimePicker({
                 </div>
               )}
 
-              {/* Quick Slot Presets & Done */}
-              <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                <div className="flex items-center gap-1.5">
-                  {[
-                    { label: "9 AM", h24: 9, m: 0 },
-                    { label: "2 PM", h24: 14, m: 0 },
-                    { label: "5 PM", h24: 17, m: 0 },
-                  ].map((slot) => (
+              {/* Customizable Preferred Time Slots (up to 5) */}
+              <div className="space-y-2.5 border-t border-slate-100 pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Preferred Slots ({preferredSlots.length}/{MAX_PREFERRED_SLOTS})
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {!slotsMatchDefault(preferredSlots) && (
+                      <button
+                        type="button"
+                        onClick={handleResetSlots}
+                        title="Reset to default slots"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Reset
+                      </button>
+                    )}
                     <button
-                      key={slot.label}
                       type="button"
-                      onClick={() =>
-                        updateParts({ hour24: slot.h24, minute: slot.m })
+                      disabled={!canAddCurrentSlot}
+                      onClick={handleAddCurrentSlot}
+                      title={
+                        currentSlotExists
+                          ? "Current time is already saved"
+                          : preferredSlots.length >= MAX_PREFERRED_SLOTS
+                            ? "Max 5 preferred slots reached — remove one first"
+                            : "Save currently dialed time as a preferred slot"
                       }
-                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                        canAddCurrentSlot
+                          ? `${accentSoftBg} ${accentText} border-current hover:opacity-85`
+                          : "border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed"
+                      }`}
                     >
-                      {slot.label}
+                      <Plus className="h-3 w-3" />
+                      Save {formatSlotLabel({ h24: parsed.hour24, m: parsed.minute })}
                     </button>
-                  ))}
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setOpenPicker(null)}
-                  className={`rounded-lg px-4 py-1.5 text-xs font-semibold text-white ${accentBg} ${accentBgHover}`}
-                >
-                  Done
-                </button>
+
+                {preferredSlots.length === 0 ? (
+                  <p className="text-[11px] text-slate-400">
+                    No preferred slots saved. Dial a time above and click Save to add up to 5.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {preferredSlots.map((slot) => {
+                      const label = formatSlotLabel(slot);
+                      const isActive =
+                        slot.h24 === parsed.hour24 && slot.m === parsed.minute;
+                      return (
+                        <div
+                          key={`${slot.h24}:${slot.m}`}
+                          className={`inline-flex items-center rounded-lg border text-xs font-semibold transition-colors ${
+                            isActive
+                              ? `${accentSoftBg} ${accentBorder} ${accentText}`
+                              : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateParts({ hour24: slot.h24, minute: slot.m })
+                            }
+                            className="pl-2.5 pr-1 py-1"
+                          >
+                            {label}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSlot(slot)}
+                            aria-label={`Remove ${label} slot`}
+                            title={`Remove ${label}`}
+                            className="pr-1.5 pl-0.5 py-1 text-slate-400 hover:text-rose-600"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setOpenPicker(null)}
+                    className={`rounded-lg px-4 py-1.5 text-xs font-semibold text-white ${accentBg} ${accentBgHover}`}
+                  >
+                    Done
+                  </button>
+                </div>
               </div>
             </div>
           </div>
