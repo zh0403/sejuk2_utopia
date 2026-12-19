@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Clock, FileText, X } from "lucide-react";
+import { CalendarClock, Clock, FileText, X } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
 import { formatMytDateTime } from "@/lib/datetime";
 import type { AuditLog, Order } from "@/lib/types";
@@ -38,7 +38,7 @@ export function AuditLogModal({ orderId, onClose }: AuditLogModalProps) {
       <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
           <div className="flex items-center gap-2">
-            <FileText className="h-5 w-5 text-sky-600" />
+            <FileText className="h-5 w-5 text-sky-600 shrink-0" />
             <div>
               <h2 className="text-base font-semibold text-slate-900">
                 Order Details &amp; Audit Trail
@@ -86,6 +86,16 @@ export function AuditLogModal({ orderId, onClose }: AuditLogModalProps) {
                   </div>
                 </div>
                 <div className="col-span-2">
+                  <div className="text-xs text-slate-500">
+                    Scheduled Date &amp; Time (MYT)
+                  </div>
+                  <div className="mt-0.5 font-medium text-slate-800">
+                    {order.scheduled_for
+                      ? formatMytDateTime(order.scheduled_for)
+                      : "Not scheduled"}
+                  </div>
+                </div>
+                <div className="col-span-2">
                   <div className="text-xs text-slate-500">Problem Description</div>
                   <div className="mt-0.5 text-slate-800">
                     {order.problem_description}
@@ -105,28 +115,64 @@ export function AuditLogModal({ orderId, onClose }: AuditLogModalProps) {
                   Audit Timeline ({logs.length})
                 </h3>
                 <ol className="relative border-l border-slate-200 ml-2 space-y-4">
-                  {logs.map((log) => (
-                    <li key={log.id} className="ml-4">
-                      <span className="absolute -left-1.5 mt-1.5 h-3 w-3 rounded-full border-2 border-white bg-sky-500" />
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-medium text-slate-900">
-                          {log.action.replace(/_/g, " ")}
-                          {log.from_status && log.to_status && log.from_status !== log.to_status
-                            ? `: ${log.from_status} → ${log.to_status}`
-                            : log.to_status && !log.from_status
-                            ? `: ${log.to_status}`
-                            : ""}
-                        </span>
-                        <span className="text-xs text-slate-500">
-                          {formatMytDateTime(log.created_at)}
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-600">
-                        By <span className="font-medium">{log.actor_name}</span> (
-                        {log.actor_role})
-                      </div>
-                    </li>
-                  ))}
+                  {logs.map((log) => {
+                    const meta = log.metadata ?? {};
+                    const rescheduledDate =
+                      typeof meta.scheduled_for === "string"
+                        ? meta.scheduled_for
+                        : null;
+                    const rescheduleReason =
+                      typeof meta.reason === "string" ? meta.reason : null;
+                    const techName =
+                      typeof meta.technician_name === "string"
+                        ? meta.technician_name
+                        : null;
+
+                    return (
+                      <li key={log.id} className="ml-4">
+                        <span className="absolute -left-1.5 mt-1.5 h-3 w-3 rounded-full border-2 border-white bg-sky-500" />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-medium text-slate-900">
+                            {log.action.replace(/_/g, " ")}
+                            {log.from_status &&
+                            log.to_status &&
+                            log.from_status !== log.to_status
+                              ? `: ${log.from_status} → ${log.to_status}`
+                              : log.to_status && !log.from_status
+                              ? `: ${log.to_status}`
+                              : ""}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {formatMytDateTime(log.created_at)}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600">
+                          By <span className="font-medium">{log.actor_name}</span> (
+                          {log.actor_role})
+                          {techName ? ` · Assigned to ${techName}` : ""}
+                        </div>
+                        {log.action === "ORDER_RESCHEDULED" &&
+                          (rescheduledDate || rescheduleReason) && (
+                            <div className="mt-1.5 rounded-lg border border-orange-200 bg-orange-50/70 px-3 py-2 text-xs text-orange-900 space-y-0.5">
+                              {rescheduledDate && (
+                                <div className="flex items-center gap-1.5 font-medium">
+                                  <CalendarClock className="h-3.5 w-3.5 text-orange-600 shrink-0" />
+                                  <span>
+                                    Rescheduled to:{" "}
+                                    {formatMytDateTime(rescheduledDate)}
+                                  </span>
+                                </div>
+                              )}
+                              {rescheduleReason && (
+                                <div className="text-orange-800">
+                                  Reason: {rescheduleReason}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                      </li>
+                    );
+                  })}
                 </ol>
               </div>
             </>

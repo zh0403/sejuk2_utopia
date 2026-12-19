@@ -130,6 +130,20 @@ export async function GET(request: Request) {
         (o.supervisor_flags?.length ?? 0) > 0
     ).length;
 
+    const historyOrders: Order[] = [...allOrders].sort((a, b) => {
+      const priority = (o: Order) => {
+        if (o.status === "Job Done") return 30 + (o.supervisor_flags?.length ?? 0) * 5;
+        if (o.status === "Reviewed") return 20;
+        if (o.status === "Closed") return 10;
+        return 0;
+      };
+      const diff = priority(b) - priority(a);
+      if (diff !== 0) return diff;
+      return (b.completed_at ?? b.created_at).localeCompare(
+        a.completed_at ?? a.created_at
+      );
+    });
+
     return NextResponse.json({
       range,
       window: dateWindow,
@@ -142,6 +156,7 @@ export async function GET(request: Request) {
       },
       leaderboard,
       review_queue: reviewQueue,
+      all_orders: historyOrders,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unexpected error";

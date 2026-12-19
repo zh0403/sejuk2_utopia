@@ -3,17 +3,22 @@
 import React from "react";
 import { CheckCircle2, ExternalLink, MessageCircle, X } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
+import { formatMytDateTime } from "@/lib/datetime";
 import type { Order } from "@/lib/types";
 
 interface OrderSummaryModalProps {
   order: Order;
   whatsappDispatchUrl: string | null;
+  title?: string;
+  subtitle?: string;
   onClose: () => void;
 }
 
 export function OrderSummaryModal({
   order,
   whatsappDispatchUrl,
+  title = "Service Order Created",
+  subtitle = "Saved to database and recorded in audit trail",
   onClose,
 }: OrderSummaryModalProps) {
   return (
@@ -21,14 +26,10 @@ export function OrderSummaryModal({
       <div className="w-full max-w-lg rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-100 bg-emerald-50/70 px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+            <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Service Order Created
-              </h2>
-              <p className="text-xs text-slate-600">
-                Saved to database and recorded in audit trail
-              </p>
+              <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+              <p className="text-xs text-slate-600">{subtitle}</p>
             </div>
           </div>
           <button
@@ -69,6 +70,14 @@ export function OrderSummaryModal({
               <dt className="text-xs text-slate-500">Quoted Price</dt>
               <dd className="font-semibold text-slate-900">
                 RM {order.quoted_price.toFixed(2)}
+              </dd>
+            </div>
+            <div className="col-span-2">
+              <dt className="text-xs text-slate-500">Scheduled Date &amp; Time (MYT)</dt>
+              <dd className="font-medium text-slate-900">
+                {order.scheduled_for
+                  ? formatMytDateTime(order.scheduled_for)
+                  : "Not scheduled"}
               </dd>
             </div>
             <div className="col-span-2">

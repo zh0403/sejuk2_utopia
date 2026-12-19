@@ -3,11 +3,13 @@
 import React, { useRef, useState } from "react";
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   ExternalLink,
   FileText,
   Image as ImageIcon,
   MessageCircle,
+  Receipt,
   Trash2,
   Upload,
   X,
@@ -15,7 +17,8 @@ import {
 import { useRole } from "@/components/RoleProvider";
 import { SupervisorFlagBadge } from "@/components/StatusBadge";
 import {
-  MAX_JOB_ATTACHMENTS,
+  MAX_RECEIPT_ATTACHMENTS,
+  MAX_WORK_PROOF_ATTACHMENTS,
   SUPERVISOR_EXTRA_CHARGE_MULTIPLIER,
   roundCurrency,
 } from "@/lib/calculations";
@@ -40,7 +43,8 @@ export function CompleteJobSheet({
   onCompleted,
 }: CompleteJobSheetProps) {
   const { actorName, getActorHeaders } = useRole();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const proofInputRef = useRef<HTMLInputElement | null>(null);
+  const receiptInputRef = useRef<HTMLInputElement | null>(null);
 
   const [workDone, setWorkDone] = useState("");
   const [extraCharges, setExtraCharges] = useState("0");
@@ -52,10 +56,9 @@ export function CompleteJobSheet({
   const [attachments, setAttachments] = useState<JobAttachment[]>(
     order.attachments ?? []
   );
-  const [attachmentType, setAttachmentType] = useState<"work_proof" | "receipt">(
-    "work_proof"
-  );
-  const [uploading, setUploading] = useState(false);
+  const [uploadingType, setUploadingType] = useState<
+    "work_proof" | "receipt" | null
+  >(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,6 +69,13 @@ export function CompleteJobSheet({
     flags: SupervisorFlag[];
   } | null>(null);
 
+  const proofAttachments = attachments.filter(
+    (a) => a.attachment_type !== "receipt"
+  );
+  const receiptAttachments = attachments.filter(
+    (a) => a.attachment_type === "receipt"
+  );
+
   const parsedExtra = Number.isFinite(Number(extraCharges))
     ? Math.max(0, Number(extraCharges))
     : 0;
@@ -75,22 +85,35 @@ export function CompleteJobSheet({
     previewFinal >
       roundCurrency(order.quoted_price * SUPERVISOR_EXTRA_CHARGE_MULTIPLIER);
 
-  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleFileSelect(
+    type: "work_proof" | "receipt",
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
     const selected = Array.from(e.target.files ?? []);
     if (selected.length === 0) return;
 
-    if (attachments.length + selected.length > MAX_JOB_ATTACHMENTS) {
+    const currentForType =
+      type === "receipt" ? receiptAttachments.length : proofAttachments.length;
+    const maxForType =
+      type === "receipt" ? MAX_RECEIPT_ATTACHMENTS : MAX_WORK_PROOF_ATTACHMENTS;
+    const label =
+      type === "receipt"
+        ? "payment/parts receipt"
+        : "work proof (image/video)";
+
+    if (currentForType + selected.length > maxForType) {
       setError(
-        `You can upload at most ${MAX_JOB_ATTACHMENTS} files per job (${attachments.length} already uploaded).`
+        `You can upload at most ${maxForType} ${label} files (${currentForType} already uploaded).`
       );
+      e.target.value = "";
       return;
     }
 
     setError(null);
-    setUploading(true);
+    setUploadingType(type);
     try {
       const formData = new FormData();
-      formData.append("attachment_type", attachmentType);
+      formData.append("attachment_type", type);
       for (const file of selected) {
         formData.append("files", file);
       }
@@ -107,8 +130,13 @@ export function CompleteJobSheet({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
     } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      setUploadingType(null);
+      if (type === "work_proof" && proofInputRef.current) {
+        proofInputRef.current.value = "";
+      }
+      if (type === "receipt" && receiptInputRef.current) {
+        receiptInputRef.current.value = "";
+      }
     }
   }
 
@@ -220,7 +248,7 @@ export function CompleteJobSheet({
               {completedResult.flags.length > 0 && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 space-y-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
-                    <AlertTriangle className="h-4 w-4 text-amber-600" />
+                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
                     AI Workflow Supervisor Flags Raised
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -335,55 +363,50 @@ export function CompleteJobSheet({
                 </div>
               )}
 
-              {/* Proof Uploads (<= 6 files) */}
+              {/* Component 1: Work Proof Uploads (Images/Videos only, max 3) */}
               <div className="rounded-xl border border-slate-200 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-800">
-                    Photos / Video / PDF ({attachments.length}/{MAX_JOB_ATTACHMENTS})
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                    <Camera className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+                    <span>
+                      Work Proof Photos / Videos ({proofAttachments.length}/
+                      {MAX_WORK_PROOF_ATTACHMENTS})
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-500">
+                    JPG, PNG, MP4, MOV
                   </span>
-                  <select
-                    aria-label="Attachment Type"
-                    value={attachmentType}
-                    onChange={(e) =>
-                      setAttachmentType(
-                        e.target.value as "work_proof" | "receipt"
-                      )
-                    }
-                    className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700"
-                  >
-                    <option value="work_proof">Work Proof</option>
-                    <option value="receipt">Payment Receipt</option>
-                  </select>
                 </div>
 
                 <input
-                  ref={fileInputRef}
+                  ref={proofInputRef}
                   type="file"
                   multiple
-                  accept="image/*,video/mp4,video/quicktime,application/pdf"
-                  onChange={handleFileSelect}
+                  accept="image/jpeg,image/png,image/webp,image/heic,video/mp4,video/quicktime"
+                  onChange={(e) => handleFileSelect("work_proof", e)}
                   className="hidden"
                 />
 
                 <button
                   type="button"
                   disabled={
-                    uploading || attachments.length >= MAX_JOB_ATTACHMENTS
+                    uploadingType !== null ||
+                    proofAttachments.length >= MAX_WORK_PROOF_ATTACHMENTS
                   }
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-sky-300 bg-sky-50/50 px-3 py-3 text-xs font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-50"
+                  onClick={() => proofInputRef.current?.click()}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-sky-300 bg-sky-50/50 px-3 py-2.5 text-xs font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-50"
                 >
-                  <Upload className="h-4 w-4" />
-                  {uploading
-                    ? "Uploading to Supabase Storage..."
-                    : attachments.length >= MAX_JOB_ATTACHMENTS
-                    ? "Maximum 6 files reached"
-                    : "Tap to Upload Proof or Receipt"}
+                  <Upload className="h-4 w-4 shrink-0" />
+                  {uploadingType === "work_proof"
+                    ? "Uploading work proof..."
+                    : proofAttachments.length >= MAX_WORK_PROOF_ATTACHMENTS
+                    ? `Maximum ${MAX_WORK_PROOF_ATTACHMENTS} proof files reached`
+                    : "Tap to Upload Work Proof (Max 3)"}
                 </button>
 
-                {attachments.length > 0 && (
+                {proofAttachments.length > 0 && (
                   <ul className="space-y-1.5">
-                    {attachments.map((att) => (
+                    {proofAttachments.map((att) => (
                       <li
                         key={att.id}
                         className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs"
@@ -394,17 +417,83 @@ export function CompleteJobSheet({
                           rel="noopener noreferrer"
                           className="flex min-w-0 items-center gap-1.5 text-sky-700 hover:underline"
                         >
-                          {att.mime_type.startsWith("image/") ? (
-                            <ImageIcon className="h-3.5 w-3.5 shrink-0" />
-                          ) : (
-                            <FileText className="h-3.5 w-3.5 shrink-0" />
-                          )}
+                          <ImageIcon className="h-3.5 w-3.5 shrink-0" />
                           <span className="truncate">{att.file_name}</span>
-                          <span className="shrink-0 rounded bg-slate-200 px-1 text-[10px] text-slate-600">
-                            {att.attachment_type === "receipt"
-                              ? "Receipt"
-                              : "Proof"}
-                          </span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAttachment(att.id)}
+                          className="p-1 text-slate-400 hover:text-rose-600"
+                          aria-label={`Remove ${att.file_name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* Component 2: Payment Proof / Parts Receipt (Optional, Images/PDF, max 3) */}
+              <div className="rounded-xl border border-slate-200 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                    <Receipt className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                    <span>
+                      Payment Proof / Parts Receipt ({receiptAttachments.length}/
+                      {MAX_RECEIPT_ATTACHMENTS})
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-500">
+                    Optional · JPG, PNG, PDF
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Upload DuitNow QR transfer slip or spare-parts purchase receipt
+                  to support extra charges.
+                </p>
+
+                <input
+                  ref={receiptInputRef}
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp,image/heic,application/pdf"
+                  onChange={(e) => handleFileSelect("receipt", e)}
+                  className="hidden"
+                />
+
+                <button
+                  type="button"
+                  disabled={
+                    uploadingType !== null ||
+                    receiptAttachments.length >= MAX_RECEIPT_ATTACHMENTS
+                  }
+                  onClick={() => receiptInputRef.current?.click()}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/40 px-3 py-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                >
+                  <Upload className="h-4 w-4 shrink-0" />
+                  {uploadingType === "receipt"
+                    ? "Uploading receipt..."
+                    : receiptAttachments.length >= MAX_RECEIPT_ATTACHMENTS
+                    ? `Maximum ${MAX_RECEIPT_ATTACHMENTS} receipts reached`
+                    : "Tap to Upload Payment / Parts Receipt (Max 3)"}
+                </button>
+
+                {receiptAttachments.length > 0 && (
+                  <ul className="space-y-1.5">
+                    {receiptAttachments.map((att) => (
+                      <li
+                        key={att.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs"
+                      >
+                        <a
+                          href={att.public_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex min-w-0 items-center gap-1.5 text-emerald-700 hover:underline"
+                        >
+                          <FileText className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{att.file_name}</span>
                         </a>
                         <button
                           type="button"
@@ -485,7 +574,7 @@ export function CompleteJobSheet({
 
               <button
                 type="submit"
-                disabled={submitting || uploading}
+                disabled={submitting || uploadingType !== null}
                 className="w-full rounded-xl bg-sky-600 px-4 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-sky-700 disabled:opacity-60"
               >
                 {submitting

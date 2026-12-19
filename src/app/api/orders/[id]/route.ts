@@ -250,6 +250,8 @@ export async function PATCH(
         metadata: {
           reschedule_count: nextCount,
           reason: input.reason,
+          scheduled_for: input.scheduled_for ?? updated.scheduled_for ?? null,
+          previous_scheduled_for: existing.scheduled_for ?? null,
         },
       });
 

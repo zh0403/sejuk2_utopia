@@ -3,6 +3,8 @@ import type { OrderStatus, SupervisorFlag } from "./types";
 
 export const SUPERVISOR_EXTRA_CHARGE_MULTIPLIER = 1.25;
 export const MAX_JOB_ATTACHMENTS = 6;
+export const MAX_WORK_PROOF_ATTACHMENTS = 3;
+export const MAX_RECEIPT_ATTACHMENTS = 3;
 
 export function roundCurrency(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;

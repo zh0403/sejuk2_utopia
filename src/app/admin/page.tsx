@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { AuditLogModal } from "@/components/admin/AuditLogModal";
 import { OrderSummaryModal } from "@/components/admin/OrderSummaryModal";
+import { RescheduleModal } from "@/components/admin/RescheduleModal";
 import { useRole } from "@/components/RoleProvider";
 import { StatusBadge, SupervisorFlagBadge } from "@/components/StatusBadge";
 import { formatMytDateTime, getMytCompactDate } from "@/lib/datetime";
@@ -24,6 +25,41 @@ import {
 } from "@/lib/types";
 import { buildAdminDispatchWhatsAppUrl } from "@/lib/whatsapp";
 
+type SearchField =
+  | "all"
+  | "order_no"
+  | "customer_name"
+  | "customer_phone"
+  | "address"
+  | "service_type"
+  | "technician";
+
+const SEARCH_FIELD_OPTIONS: { key: SearchField; label: string }[] = [
+  { key: "all", label: "All Fields" },
+  { key: "order_no", label: "Order No" },
+  { key: "customer_name", label: "Customer" },
+  { key: "customer_phone", label: "Phone" },
+  { key: "address", label: "Address" },
+  { key: "service_type", label: "Service" },
+  { key: "technician", label: "Technician" },
+];
+
+function getDefaultMytDateTimeLocal(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date());
+  const get = (type: string) =>
+    parts.find((p) => p.type === type)?.value ?? "00";
+  const hour = get("hour") === "24" ? "00" : get("hour");
+  return `${get("year")}-${get("month")}-${get("day")}T${hour}:${get("minute")}`;
+}
+
 export default function AdminPortalPage() {
   const { role, setRole, technicians, getActorHeaders } = useRole();
 
@@ -32,6 +68,7 @@ export default function AdminPortalPage() {
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"All" | OrderStatus>("All");
   const [search, setSearch] = useState("");
+  const [searchField, setSearchField] = useState<SearchField>("all");
 
   // Form state
   const [customerName, setCustomerName] = useState("");
@@ -40,16 +77,22 @@ export default function AdminPortalPage() {
   const [serviceType, setServiceType] = useState<string>(SERVICE_TYPES[0]);
   const [problemDescription, setProblemDescription] = useState("");
   const [quotedPrice, setQuotedPrice] = useState("180");
+  const [scheduledForLocal, setScheduledForLocal] = useState(() =>
+    getDefaultMytDateTimeLocal()
+  );
   const [assignedTechId, setAssignedTechId] = useState("");
   const [adminNotes, setAdminNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Modals
-  const [createdSummary, setCreatedSummary] = useState<{
+  const [summaryModal, setSummaryModal] = useState<{
     order: Order;
     whatsappUrl: string | null;
+    title: string;
+    subtitle: string;
   } | null>(null);
+  const [rescheduleOrder, setRescheduleOrder] = useState<Order | null>(null);
   const [inspectOrderId, setInspectOrderId] = useState<string | null>(null);
   const [assigningOrderId, setAssigningOrderId] = useState<string | null>(null);
 
@@ -84,16 +127,33 @@ export default function AdminPortalPage() {
     return orders.filter((o) => {
       if (statusFilter !== "All" && o.status !== statusFilter) return false;
       if (!q) return true;
-      return (
-        o.order_no.toLowerCase().includes(q) ||
-        o.customer_name.toLowerCase().includes(q) ||
-        o.customer_phone.toLowerCase().includes(q) ||
-        o.address.toLowerCase().includes(q) ||
-        o.service_type.toLowerCase().includes(q) ||
-        (o.technician?.name.toLowerCase().includes(q) ?? false)
-      );
+
+      switch (searchField) {
+        case "order_no":
+          return o.order_no.toLowerCase().includes(q);
+        case "customer_name":
+          return o.customer_name.toLowerCase().includes(q);
+        case "customer_phone":
+          return o.customer_phone.toLowerCase().includes(q);
+        case "address":
+          return o.address.toLowerCase().includes(q);
+        case "service_type":
+          return o.service_type.toLowerCase().includes(q);
+        case "technician":
+          return (o.technician?.name.toLowerCase().includes(q) ?? false);
+        case "all":
+        default:
+          return (
+            o.order_no.toLowerCase().includes(q) ||
+            o.customer_name.toLowerCase().includes(q) ||
+            o.customer_phone.toLowerCase().includes(q) ||
+            o.address.toLowerCase().includes(q) ||
+            o.service_type.toLowerCase().includes(q) ||
+            (o.technician?.name.toLowerCase().includes(q) ?? false)
+          );
+      }
     });
-  }, [orders, statusFilter, search]);
+  }, [orders, statusFilter, search, searchField]);
 
   async function handleCreateOrder(e: React.FormEvent) {
     e.preventDefault();
@@ -101,6 +161,10 @@ export default function AdminPortalPage() {
     setSubmitting(true);
 
     try {
+      const scheduledForIso = scheduledForLocal
+        ? new Date(`${scheduledForLocal}:00+08:00`).toISOString()
+        : null;
+
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: {
@@ -114,6 +178,7 @@ export default function AdminPortalPage() {
           service_type: serviceType,
           problem_description: problemDescription,
           quoted_price: Number(quotedPrice),
+          scheduled_for: scheduledForIso,
           assigned_technician_id: assignedTechId || null,
           admin_notes: adminNotes || null,
         }),
@@ -123,9 +188,11 @@ export default function AdminPortalPage() {
         throw new Error(data.error || "Could not create service order");
       }
 
-      setCreatedSummary({
+      setSummaryModal({
         order: data.order,
         whatsappUrl: data.whatsapp_dispatch_url ?? null,
+        title: "Service Order Created",
+        subtitle: "Saved to database and recorded in audit trail",
       });
 
       // Reset form
@@ -134,6 +201,7 @@ export default function AdminPortalPage() {
       setAddress("");
       setProblemDescription("");
       setQuotedPrice("180");
+      setScheduledForLocal(getDefaultMytDateTimeLocal());
       setAssignedTechId("");
       setAdminNotes("");
 
@@ -145,12 +213,13 @@ export default function AdminPortalPage() {
     }
   }
 
-  async function handleAssignTechnician(orderId: string, technicianId: string) {
+  async function handleAssignTechnician(order: Order, technicianId: string) {
     if (!technicianId) return;
-    setAssigningOrderId(orderId);
+    const wasAssigned = Boolean(order.assigned_technician_id);
+    setAssigningOrderId(order.id);
     setError(null);
     try {
-      const res = await fetch(`/api/orders/${orderId}`, {
+      const res = await fetch(`/api/orders/${order.id}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -163,6 +232,14 @@ export default function AdminPortalPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Assignment failed");
+
+      setSummaryModal({
+        order: data.order,
+        whatsappUrl: data.whatsapp_dispatch_url ?? null,
+        title: wasAssigned ? "Technician Reassigned" : "Technician Assigned",
+        subtitle: "Assignment updated and recorded in audit trail",
+      });
+
       await loadOrders();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Assignment failed");
@@ -171,32 +248,26 @@ export default function AdminPortalPage() {
     }
   }
 
-  async function handleReschedule(order: Order) {
-    const reason = window.prompt(
-      `Reschedule / postpone reason for ${order.order_no}:`,
-      "Customer requested next available slot"
-    );
-    if (!reason || reason.trim().length < 3) return;
-
-    setError(null);
-    try {
-      const res = await fetch(`/api/orders/${order.id}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          ...getActorHeaders(),
-        },
-        body: JSON.stringify({
-          action: "reschedule",
-          reason: reason.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Reschedule failed");
-      await loadOrders();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Reschedule failed");
-    }
+  async function handleConfirmReschedule(params: {
+    orderId: string;
+    scheduledForIso: string;
+    reason: string;
+  }) {
+    const res = await fetch(`/api/orders/${params.orderId}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        ...getActorHeaders(),
+      },
+      body: JSON.stringify({
+        action: "reschedule",
+        reason: params.reason,
+        scheduled_for: params.scheduledForIso,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Reschedule failed");
+    await loadOrders();
   }
 
   const orderNoPreview = `ORD-${getMytCompactDate()}-XXXX`;
@@ -248,7 +319,7 @@ export default function AdminPortalPage() {
         <section className="lg:col-span-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100">
             <div className="flex items-center gap-2">
-              <PlusCircle className="h-5 w-5 text-sky-600" />
+              <PlusCircle className="h-5 w-5 text-sky-600 shrink-0" />
               <h2 className="text-base font-semibold text-slate-900">
                 New Service Order
               </h2>
@@ -307,6 +378,19 @@ export default function AdminPortalPage() {
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Scheduled Date &amp; Time (MYT) *
+              </label>
+              <input
+                type="datetime-local"
+                required
+                value={scheduledForLocal}
+                onChange={(e) => setScheduledForLocal(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+              />
             </div>
 
             <div>
@@ -403,15 +487,32 @@ export default function AdminPortalPage() {
               <h2 className="text-base font-semibold text-slate-900">
                 Service Orders ({filteredOrders.length})
               </h2>
-              <div className="relative w-full sm:w-64">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search order, customer, tech..."
-                  className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
-                />
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <select
+                  aria-label="Search field scope"
+                  value={searchField}
+                  onChange={(e) => setSearchField(e.target.value as SearchField)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-sky-500 focus:outline-none"
+                >
+                  {SEARCH_FIELD_OPTIONS.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      Filter: {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <div className="relative flex-1 sm:w-56">
+                  <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={`Search ${
+                      SEARCH_FIELD_OPTIONS.find((o) => o.key === searchField)
+                        ?.label.toLowerCase() ?? "orders"
+                    }...`}
+                    className="w-full rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
               </div>
             </div>
 
@@ -447,7 +548,7 @@ export default function AdminPortalPage() {
             <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
               <thead className="bg-slate-50 text-slate-500">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Order</th>
+                  <th className="px-4 py-3 font-semibold">Order &amp; Schedule</th>
                   <th className="px-4 py-3 font-semibold">Customer &amp; Service</th>
                   <th className="px-4 py-3 font-semibold">Amount</th>
                   <th className="px-4 py-3 font-semibold">Technician</th>
@@ -490,11 +591,19 @@ export default function AdminPortalPage() {
                           <div className="font-mono font-semibold text-slate-900">
                             {order.order_no}
                           </div>
-                          <div className="mt-0.5 text-[11px] text-slate-500">
-                            {formatMytDateTime(order.created_at)}
+                          {order.scheduled_for && (
+                            <div className="mt-0.5 text-[11px] font-medium text-sky-700">
+                              Sched: {formatMytDateTime(order.scheduled_for)}
+                            </div>
+                          )}
+                          <div className="mt-0.5 text-[10px] text-slate-400">
+                            Created: {formatMytDateTime(order.created_at)}
                           </div>
                           {order.is_postponed && (
-                            <span className="mt-1 inline-flex items-center rounded bg-orange-50 px-1.5 py-0.5 text-[10px] font-medium text-orange-700 border border-orange-200">
+                            <span
+                              title={order.reschedule_reason ?? undefined}
+                              className="mt-1 inline-flex items-center rounded bg-orange-50 px-1.5 py-0.5 text-[10px] font-medium text-orange-700 border border-orange-200"
+                            >
                               Rescheduled ×{order.reschedule_count}
                             </span>
                           )}
@@ -507,7 +616,10 @@ export default function AdminPortalPage() {
                           <div className="text-[11px] text-slate-500">
                             {order.service_type} · {order.customer_phone}
                           </div>
-                          <div className="mt-0.5 truncate text-[11px] text-slate-500" title={order.address}>
+                          <div
+                            className="mt-0.5 truncate text-[11px] text-slate-500"
+                            title={order.address}
+                          >
                             {order.address}
                           </div>
                         </td>
@@ -532,7 +644,7 @@ export default function AdminPortalPage() {
                                 disabled={assigningOrderId === order.id}
                                 value={order.assigned_technician_id ?? ""}
                                 onChange={(e) =>
-                                  handleAssignTechnician(order.id, e.target.value)
+                                  handleAssignTechnician(order, e.target.value)
                                 }
                                 className="rounded border border-slate-200 bg-white px-1.5 py-1 text-xs text-slate-800 focus:border-sky-500 focus:outline-none"
                               >
@@ -579,7 +691,7 @@ export default function AdminPortalPage() {
                             ) && (
                               <button
                                 type="button"
-                                onClick={() => handleReschedule(order)}
+                                onClick={() => setRescheduleOrder(order)}
                                 title="Mark postponed / reschedule"
                                 className="rounded-md border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
                               >
@@ -606,11 +718,21 @@ export default function AdminPortalPage() {
         </section>
       </div>
 
-      {createdSummary && (
+      {summaryModal && (
         <OrderSummaryModal
-          order={createdSummary.order}
-          whatsappDispatchUrl={createdSummary.whatsappUrl}
-          onClose={() => setCreatedSummary(null)}
+          order={summaryModal.order}
+          whatsappDispatchUrl={summaryModal.whatsappUrl}
+          title={summaryModal.title}
+          subtitle={summaryModal.subtitle}
+          onClose={() => setSummaryModal(null)}
+        />
+      )}
+
+      {rescheduleOrder && (
+        <RescheduleModal
+          order={rescheduleOrder}
+          onClose={() => setRescheduleOrder(null)}
+          onConfirm={handleConfirmReschedule}
         />
       )}
 

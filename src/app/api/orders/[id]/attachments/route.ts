@@ -1,15 +1,26 @@
 import { NextResponse } from "next/server";
 import { requireActor } from "@/lib/auth";
-import { MAX_JOB_ATTACHMENTS } from "@/lib/calculations";
+import {
+  MAX_JOB_ATTACHMENTS,
+  MAX_RECEIPT_ATTACHMENTS,
+  MAX_WORK_PROOF_ATTACHMENTS,
+} from "@/lib/calculations";
 import { getStorageBucketName, getSupabaseAdmin } from "@/lib/supabase";
 
-const ALLOWED_MIME_TYPES = new Set([
+const PROOF_MIME_TYPES = new Set([
   "image/jpeg",
   "image/png",
   "image/webp",
   "image/heic",
   "video/mp4",
   "video/quicktime",
+]);
+
+const RECEIPT_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
   "application/pdf",
 ]);
 
@@ -56,9 +67,9 @@ export async function POST(
       );
     }
 
-    const { count: existingCount, error: countErr } = await supabase
+    const { data: existingRows, error: countErr } = await supabase
       .from("job_attachments")
-      .select("*", { count: "exact", head: true })
+      .select("id, attachment_type")
       .eq("order_id", id);
 
     if (countErr) {
@@ -82,7 +93,29 @@ export async function POST(
       );
     }
 
-    const currentCount = existingCount ?? 0;
+    const existingList = existingRows ?? [];
+    const currentCount = existingList.length;
+    const categoryCount = existingList.filter(
+      (r) => r.attachment_type === attachmentType
+    ).length;
+    const categoryMax =
+      attachmentType === "receipt"
+        ? MAX_RECEIPT_ATTACHMENTS
+        : MAX_WORK_PROOF_ATTACHMENTS;
+    const categoryLabel =
+      attachmentType === "receipt"
+        ? "payment/parts receipt"
+        : "work proof (image/video)";
+
+    if (categoryCount + files.length > categoryMax) {
+      return NextResponse.json(
+        {
+          error: `Maximum of ${categoryMax} ${categoryLabel} files allowed per order (currently ${categoryCount}).`,
+        },
+        { status: 400 }
+      );
+    }
+
     if (currentCount + files.length > MAX_JOB_ATTACHMENTS) {
       return NextResponse.json(
         {
@@ -92,11 +125,18 @@ export async function POST(
       );
     }
 
+    const allowedSet =
+      attachmentType === "receipt" ? RECEIPT_MIME_TYPES : PROOF_MIME_TYPES;
+    const allowedHint =
+      attachmentType === "receipt"
+        ? "JPEG, PNG, WebP, HEIC, or PDF"
+        : "JPEG, PNG, WebP, HEIC, MP4, or MOV";
+
     for (const file of files) {
-      if (!ALLOWED_MIME_TYPES.has(file.type)) {
+      if (!allowedSet.has(file.type)) {
         return NextResponse.json(
           {
-            error: `Unsupported file type "${file.type || "unknown"}" for ${file.name}. Allowed: JPEG, PNG, WebP, HEIC, MP4, MOV, PDF.`,
+            error: `Unsupported file type "${file.type || "unknown"}" for ${file.name}. Allowed for ${categoryLabel}: ${allowedHint}.`,
           },
           { status: 400 }
         );
