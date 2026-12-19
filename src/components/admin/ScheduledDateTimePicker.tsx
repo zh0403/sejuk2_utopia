@@ -8,7 +8,6 @@ import {
   Clock,
   Minus,
   Plus,
-  RotateCcw,
   X,
 } from "lucide-react";
 
@@ -28,12 +27,6 @@ interface PreferredTimeSlot {
 
 const MAX_PREFERRED_SLOTS = 5;
 const PREFERRED_SLOTS_STORAGE_KEY = "sejuk2_preferred_time_slots_v1";
-
-const DEFAULT_PREFERRED_SLOTS: PreferredTimeSlot[] = [
-  { h24: 9, m: 0 },
-  { h24: 14, m: 0 },
-  { h24: 17, m: 0 },
-];
 
 const CALENDAR_SHORTCUTS = [
   { label: "Today", daysOffset: 0 },
@@ -110,15 +103,15 @@ function sortAndDedupeSlots(slots: PreferredTimeSlot[]): PreferredTimeSlot[] {
 }
 
 function loadPreferredSlots(): PreferredTimeSlot[] {
-  if (typeof window === "undefined") return DEFAULT_PREFERRED_SLOTS;
+  if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(PREFERRED_SLOTS_STORAGE_KEY);
-    if (!raw) return DEFAULT_PREFERRED_SLOTS;
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return DEFAULT_PREFERRED_SLOTS;
+    if (!Array.isArray(parsed)) return [];
     return sortAndDedupeSlots(parsed);
   } catch {
-    return DEFAULT_PREFERRED_SLOTS;
+    return [];
   }
 }
 
@@ -132,15 +125,6 @@ function savePreferredSlots(slots: PreferredTimeSlot[]): void {
   } catch {
     // Ignore storage quota / private mode errors
   }
-}
-
-function slotsMatchDefault(slots: PreferredTimeSlot[]): boolean {
-  if (slots.length !== DEFAULT_PREFERRED_SLOTS.length) return false;
-  return slots.every(
-    (s, idx) =>
-      s.h24 === DEFAULT_PREFERRED_SLOTS[idx].h24 &&
-      s.m === DEFAULT_PREFERRED_SLOTS[idx].m
-  );
 }
 
 function getMytTodayParts(): { year: number; month: number; day: number } {
@@ -200,9 +184,7 @@ export function ScheduledDateTimePicker({
   const [viewYear, setViewYear] = useState(parsed.year);
   const [viewMonth, setViewMonth] = useState(parsed.month);
   const [clockMode, setClockMode] = useState<"hour" | "minute">("hour");
-  const [preferredSlots, setPreferredSlots] = useState<PreferredTimeSlot[]>(
-    DEFAULT_PREFERRED_SLOTS
-  );
+  const [preferredSlots, setPreferredSlots] = useState<PreferredTimeSlot[]>([]);
 
   const isOrange = accentColor === "orange";
   const accentBg = isOrange ? "bg-orange-600" : "bg-sky-600";
@@ -250,19 +232,21 @@ export function ScheduledDateTimePicker({
 
   function selectDate(year: number, month: number, day: number) {
     updateParts({ year, month, day });
-    setOpenPicker(null);
   }
 
-  function selectTodayOffset(daysOffset: number) {
-    const base = new Date(
-      Date.UTC(today.year, today.month, today.day + daysOffset)
-    );
+  function applyCalendarShortcut(daysOffset: number) {
+    const base =
+      daysOffset === 0
+        ? new Date(Date.UTC(today.year, today.month, today.day))
+        : new Date(
+            Date.UTC(parsed.year, parsed.month, parsed.day + daysOffset)
+          );
     const year = base.getUTCFullYear();
     const month = base.getUTCMonth();
     const day = base.getUTCDate();
     setViewYear(year);
     setViewMonth(month);
-    selectDate(year, month, day);
+    updateParts({ year, month, day });
   }
 
   function prevMonth() {
@@ -315,11 +299,6 @@ export function ScheduledDateTimePicker({
     );
     setPreferredSlots(next);
     savePreferredSlots(next);
-  }
-
-  function handleResetSlots() {
-    setPreferredSlots(DEFAULT_PREFERRED_SLOTS);
-    savePreferredSlots(DEFAULT_PREFERRED_SLOTS);
   }
 
   // Build calendar grid cells
@@ -491,7 +470,7 @@ export function ScheduledDateTimePicker({
                     <button
                       key={sc.label}
                       type="button"
-                      onClick={() => selectTodayOffset(sc.daysOffset)}
+                      onClick={() => applyCalendarShortcut(sc.daysOffset)}
                       className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                     >
                       {sc.label}
@@ -668,50 +647,37 @@ export function ScheduledDateTimePicker({
                 </div>
               )}
 
-              {/* Customizable Preferred Time Slots (up to 5) */}
+              {/* Customizable Preferred Time Slots (up to 5, no hardcoded defaults) */}
               <div className="space-y-2.5 border-t border-slate-100 pt-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     Preferred Slots ({preferredSlots.length}/{MAX_PREFERRED_SLOTS})
                   </span>
-                  <div className="flex items-center gap-2">
-                    {!slotsMatchDefault(preferredSlots) && (
-                      <button
-                        type="button"
-                        onClick={handleResetSlots}
-                        title="Reset to default slots"
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        Reset
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={!canAddCurrentSlot}
-                      onClick={handleAddCurrentSlot}
-                      title={
-                        currentSlotExists
-                          ? "Current time is already saved"
-                          : preferredSlots.length >= MAX_PREFERRED_SLOTS
-                            ? "Max 5 preferred slots reached — remove one first"
-                            : "Save currently dialed time as a preferred slot"
-                      }
-                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                        canAddCurrentSlot
-                          ? `${accentSoftBg} ${accentText} border-current hover:opacity-85`
-                          : "border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed"
-                      }`}
-                    >
-                      <Plus className="h-3 w-3" />
-                      Save {formatSlotLabel({ h24: parsed.hour24, m: parsed.minute })}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={!canAddCurrentSlot}
+                    onClick={handleAddCurrentSlot}
+                    title={
+                      currentSlotExists
+                        ? "Current time is already saved"
+                        : preferredSlots.length >= MAX_PREFERRED_SLOTS
+                          ? "Max 5 preferred slots reached — remove one first"
+                          : "Save currently dialed time as a preferred slot"
+                    }
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                      canAddCurrentSlot
+                        ? `${accentSoftBg} ${accentText} border-current hover:opacity-85`
+                        : "border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed"
+                    }`}
+                  >
+                    <Plus className="h-3 w-3" />
+                    Save {formatSlotLabel({ h24: parsed.hour24, m: parsed.minute })}
+                  </button>
                 </div>
 
                 {preferredSlots.length === 0 ? (
                   <p className="text-[11px] text-slate-400">
-                    No preferred slots saved. Dial a time above and click Save to add up to 5.
+                    No preferred slots saved yet. Dial a time above and click Save to add up to 5.
                   </p>
                 ) : (
                   <div className="flex flex-wrap items-center gap-1.5">
