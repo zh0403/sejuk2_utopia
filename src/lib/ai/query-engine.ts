@@ -261,10 +261,9 @@ async function executeWithModel(params: {
   const MAX_TOOL_ROUNDS = 2;
   const ROUTING_TIMEOUT_MS = 10_000;
   const SYNTHESIS_TIMEOUT_MS = 9_000;
-  const thinkingConfig =
-    model.startsWith("gemini-4-") || model === "gemini-helium"
-      ? { thinkingLevel: ThinkingLevel.MINIMAL }
-      : undefined;
+  const thinkingConfig = !model.startsWith("gemini-2.5")
+    ? { thinkingLevel: ThinkingLevel.LOW }
+    : undefined;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const isSynthesisRound = collectedResults.length > 0;
